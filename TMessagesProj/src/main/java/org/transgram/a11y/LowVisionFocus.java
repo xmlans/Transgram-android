@@ -13,6 +13,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
+import org.telegram.ui.Cells.ChatMessageCell;
 
 /** A non-interactive window overlay: no delegates, focus ownership or touch geometry are changed. */
 public final class LowVisionFocus extends Drawable implements ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
@@ -22,6 +23,8 @@ public final class LowVisionFocus extends Drawable implements ViewTreeObserver.O
     private final Rect rootRect = new Rect();
     private final RectF drawingRect = new RectF();
     private final Point origin = new Point();
+    private final Rect element = new Rect();
+    private final int[] location = new int[2];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private boolean installed;
 
@@ -58,6 +61,12 @@ public final class LowVisionFocus extends Drawable implements ViewTreeObserver.O
             View focused = accessibilityFocus(root);
             if (focused == null) focused = root.findFocus();
             if (focused != null && focused != root && focused.getGlobalVisibleRect(next)) {
+                if (focused instanceof ChatMessageCell && ((ChatMessageCell) focused).tgVirtualFocusRect(element)) {
+                    // A link, button or poll answer inside the bubble: outline just that element.
+                    focused.getLocationInWindow(location);
+                    element.offset(location[0], location[1]);
+                    if (element.intersect(next)) next.set(element);
+                }
                 root.getGlobalVisibleRect(rootRect, origin);
                 if (!next.intersect(rootRect)) next.setEmpty();
                 // Both rectangles use the same root coordinates, including dialog windows.
@@ -75,6 +84,7 @@ public final class LowVisionFocus extends Drawable implements ViewTreeObserver.O
     private static View accessibilityFocus(View view) {
         if (!view.isShown()) return null;
         if (view.isAccessibilityFocused()) return view;
+        if (view instanceof ChatMessageCell && ((ChatMessageCell) view).tgHasVirtualFocus()) return view; // focus on an element inside it
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {

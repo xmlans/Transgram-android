@@ -43,5 +43,8 @@ public class URLSpanBotCommand extends URLSpanNoUnderline {
         } else {
             p.setUnderlineText(false);
         }
+        if (enabled && org.transgram.a11y.LowVisionChat.enabled()) { // TransGram: links are not told apart by color alone
+            p.setUnderlineText(true);
+        }
     }
 }

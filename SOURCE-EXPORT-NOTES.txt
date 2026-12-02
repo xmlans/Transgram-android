@@ -1,4 +1,4 @@
-Base upstream revision: f32ffeec763f0bdbf4bec25b52d654f77bff733d
+Base upstream revision: 21f7d109da6ab3506c9e9577f98c6a38771ab335
 Export: current tracked and non-ignored untracked working-tree files; no Git history.
 Google services: upstream examples with package names adjusted; configure your own Firebase project for push.
 Local API credentials and production signing key excluded.

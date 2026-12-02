@@ -2,12 +2,17 @@ package org.transgram.a11y;
 
 import org.telegram.ui.ActionBar.Theme;
 
-/** Foreground-only overlay. Never writes theme colors or changes bubbles, wallpapers or media. */
+/** Color overlay for "high contrast interface" and "high-contrast chats". Never writes theme colors, wallpapers or media. */
 public final class LowVisionColors {
     private LowVisionColors() {}
 
     public static int adjust(int key, int color, Theme.ResourcesProvider provider) {
-        if (!LowVisionSettings.get().highContrast) return color;
+        LowVisionSettings settings = LowVisionSettings.get();
+        if (settings.chatContrast) {
+            int role = LowVisionChat.role(key);
+            if (role != ChatContrastPalette.NONE) return LowVisionChat.color(role, color, provider);
+        }
+        if (!settings.highContrast) return color;
         int background;
         if (key == Theme.key_windowBackgroundWhiteBlackText
                 || key == Theme.key_windowBackgroundWhiteGrayText

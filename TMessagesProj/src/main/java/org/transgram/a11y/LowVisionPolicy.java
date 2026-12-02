@@ -21,6 +21,11 @@ public final class LowVisionPolicy {
         return baseDp * Math.min(1.15f, uiScale(percent));
     }
 
+    /** The chat text field keeps its old 18dp at the defaults and never shows smaller text than the messages. */
+    public static float inputTextSize(int percent, int messageSize) {
+        return Math.max(18f * uiScale(percent), messageSize(messageSize));
+    }
+
     /** Preserve readable theme accents; only replace low-contrast foregrounds. */
     public static int readableColor(int foreground, int background) {
         if (contrast(foreground, background) >= 7) return foreground;

@@ -302,8 +302,11 @@ public class SharedConfig {
     public static boolean saveStreamMedia = true;
     public static boolean pauseMusicOnRecord = false;
     public static boolean pauseMusicOnMedia = false;
+    public static boolean compactMode = false;
     public static boolean noiseSupression;
     public static boolean debugWebView;
+    /** Experimental: a widget frame unchanged for a third of a second is drawn from a compositing layer. */
+    public static boolean widgetStaticLayers = true;
     public static boolean sortContactsByName;
     public static boolean sortFilesByName;
     public static boolean shuffleMusic;
@@ -321,6 +324,12 @@ public class SharedConfig {
     // TransGram
     public static boolean nsfwProtection;
     public static boolean bilingualTranslation = true;
+    // TransGram: info features (spec 2026-11-15)
+    public static boolean tgProfileIdDc = true;
+    public static boolean tgExactNumbers = true;
+    public static boolean tgMenuDetails = true;
+    public static boolean tgMenuRepeat = true;
+    public static boolean tgCleanLinks = true;
     public static int ivFontSize = 16;
     public static boolean proxyRotationEnabled;
     public static int proxyRotationTimeout;
@@ -328,7 +337,6 @@ public class SharedConfig {
     public static int emojiInteractionsHintCount;
     public static int dayNightThemeSwitchHintCount;
     public static int callEncryptionHintDisplayedCount;
-    public static boolean shadowsInSections;
     public static boolean debugViewMetrics;
     public static boolean photoHighQualityDefault;
     public static boolean photoLiveDefault;
@@ -618,6 +626,11 @@ public class SharedConfig {
             bubbleRadius = preferences.getInt("bubbleRadius", 20);
             nsfwProtection = preferences.getBoolean("transgram_nsfwProtection", false);
             bilingualTranslation = preferences.getBoolean("transgram_bilingualTranslation", true);
+            tgProfileIdDc = preferences.getBoolean("transgram_profileIdDc", true);
+            tgExactNumbers = preferences.getBoolean("transgram_exactNumbers", true);
+            tgMenuDetails = preferences.getBoolean("transgram_menuDetails", true);
+            tgMenuRepeat = preferences.getBoolean("transgram_menuRepeat", true);
+            tgCleanLinks = preferences.getBoolean("transgram_cleanLinks", true);
             ivFontSize = preferences.getInt("iv_font_size", fontSize);
             allowBigEmoji = preferences.getBoolean("allowBigEmoji", true);
             useSystemEmoji = preferences.getBoolean("useSystemEmoji", false);
@@ -632,6 +645,8 @@ public class SharedConfig {
             saveStreamMedia = preferences.getBoolean("saveStreamMedia", true);
             pauseMusicOnRecord = preferences.getBoolean("pauseMusicOnRecord", true);
             pauseMusicOnMedia = preferences.getBoolean("pauseMusicOnMedia", false);
+            // compact mode is still in development: private beta only
+            compactMode = preferences.getBoolean("compactMode", false);
             forceDisableTabletMode = preferences.getBoolean("forceDisableTabletMode", false);
             streamAllVideo = preferences.getBoolean("streamAllVideo", BuildVars.DEBUG_VERSION);
             streamMkv = preferences.getBoolean("streamMkv", false);
@@ -648,6 +663,7 @@ public class SharedConfig {
             distanceSystemType = preferences.getInt("distanceSystemType", 0);
             keepMedia = preferences.getInt("keep_media", CacheByChatsController.KEEP_MEDIA_ONE_MONTH);
             debugWebView = preferences.getBoolean("debugWebView", false);
+            widgetStaticLayers = preferences.getBoolean("widgetStaticLayers", true);
             lastKeepMediaCheckTime = preferences.getInt("lastKeepMediaCheckTime", 0);
             lastLogsCheckTime = preferences.getInt("lastLogsCheckTime", 0);
             searchMessagesAsListUsed = preferences.getBoolean("searchMessagesAsListUsed", false);
@@ -686,7 +702,6 @@ public class SharedConfig {
             multipleReactionsPromoShowed = preferences.getBoolean("multipleReactionsPromoShowed", false);
             callEncryptionHintDisplayedCount = preferences.getInt("callEncryptionHintDisplayedCount", 0);
             debugVideoQualities = preferences.getBoolean("debugVideoQualities", false);
-            shadowsInSections = preferences.getBoolean("shadowsInSections", false);
             debugViewMetrics = preferences.getBoolean("debugViewMetrics", false);
             photoHighQualityDefault = preferences.getBoolean("photoHighQualityDefault", false);
             photoLiveDefault = preferences.getBoolean("photoLiveDefault", false);
@@ -1093,6 +1108,11 @@ public class SharedConfig {
         editor.apply();
     }
 
+    public static void toggleWidgetStaticLayers() {
+        widgetStaticLayers = !widgetStaticLayers;
+        MessagesController.getGlobalMainSettings().edit().putBoolean("widgetStaticLayers", widgetStaticLayers).apply();
+    }
+
     public static void toggleDebugWebView() {
         debugWebView = !debugWebView;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
@@ -1165,6 +1185,32 @@ public class SharedConfig {
     public static void toggleBilingualTranslation() {
         bilingualTranslation = !bilingualTranslation;
         MessagesController.getGlobalMainSettings().edit().putBoolean("transgram_bilingualTranslation", bilingualTranslation).apply();
+    }
+
+    // TransGram: info features (spec 2026-11-15)
+    private static boolean saveTgFlag(String key, boolean value) {
+        MessagesController.getGlobalMainSettings().edit().putBoolean(key, value).apply();
+        return value;
+    }
+
+    public static void toggleTgProfileIdDc() {
+        tgProfileIdDc = saveTgFlag("transgram_profileIdDc", !tgProfileIdDc);
+    }
+
+    public static void toggleTgExactNumbers() {
+        tgExactNumbers = saveTgFlag("transgram_exactNumbers", !tgExactNumbers);
+    }
+
+    public static void toggleTgMenuDetails() {
+        tgMenuDetails = saveTgFlag("transgram_menuDetails", !tgMenuDetails);
+    }
+
+    public static void toggleTgMenuRepeat() {
+        tgMenuRepeat = saveTgFlag("transgram_menuRepeat", !tgMenuRepeat);
+    }
+
+    public static void toggleTgCleanLinks() {
+        tgCleanLinks = saveTgFlag("transgram_cleanLinks", !tgCleanLinks);
     }
 
     public static void toggleSuggestAnimatedEmoji() {
@@ -1392,6 +1438,19 @@ public class SharedConfig {
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         SharedPreferences.Editor editor = preferences.edit();
         editor.putBoolean("pauseMusicOnMedia", pauseMusicOnMedia);
+        editor.apply();
+    }
+
+    /** Compact mode of a dialog: the app's setting, and agent bot chats are always compact. */
+    public static boolean isCompactMode(int currentAccount, long dialogId) {
+        return compactMode || dialogId > 0 && AppGlobalConfig.getInstance(currentAccount).agentBotIds.contains(dialogId);
+    }
+
+    public static void toggleCompactMode() {
+        compactMode = !compactMode;
+        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+        SharedPreferences.Editor editor = preferences.edit();
+        editor.putBoolean("compactMode", compactMode);
         editor.apply();
     }
 

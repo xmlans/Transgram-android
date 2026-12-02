@@ -59,6 +59,9 @@ public class URLSpanNoUnderline extends URLSpan {
             style.applyStyle(p);
         }
         p.setUnderlineText(l == c && !forceNoUnderline);
+        if (!forceNoUnderline && org.transgram.a11y.LowVisionChat.enabled()) { // TransGram: links are not told apart by color alone
+            p.setUnderlineText(true);
+        }
     }
 
     public void setObject(TLObject spanObject) {

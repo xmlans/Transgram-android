@@ -55,5 +55,8 @@ public class URLSpanReplacement extends URLSpan {
             style.applyStyle(p);
             p.setUnderlineText(p.linkColor == color);
         }
+        if (org.transgram.a11y.LowVisionChat.enabled()) { // TransGram: links are not told apart by color alone
+            p.setUnderlineText(true);
+        }
     }
 }

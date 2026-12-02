@@ -25,6 +25,7 @@ import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.spoilers.SpoilerEffect;
+import java.util.HashSet;
 
 public class ChatReplyContainer extends FrameLayout {
 
@@ -120,21 +121,27 @@ public class ChatReplyContainer extends FrameLayout {
             icon.setScaleType(ImageView.ScaleType.CENTER);
             addView(icon, LayoutHelper.createFrame(52, 46, Gravity.TOP | Gravity.LEFT));
 
+            // TransGram: reply bar text follows the low-vision interface size; the bar itself stays 48dp tall
+            final boolean tgLarge = org.transgram.a11y.LowVisionSettings.get().uiPercent > 100;
+            final int tgLine = tgLarge ? 20 : 18;
+            final int tgNameTop = tgLarge ? 4 : 6;
+            final int tgTextPx = AndroidUtilities.dp(org.transgram.a11y.LowVisionSettings.compactUiText(14));
+
             name = new SimpleTextView(context);
-            name.setTextSize(14);
+            name.setTextSizePx(tgTextPx);
             name.setTypeface(AndroidUtilities.bold());
-            addView(name, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 52, 6, 0, 0));
+            addView(name, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, tgLine, Gravity.TOP | Gravity.LEFT, 52, tgNameTop, 0, 0));
 
             obj = new SimpleTextView(context);
-            obj.setTextSize(14);
+            obj.setTextSizePx(tgTextPx);
             NotificationCenter.listenEmojiLoading(obj);
-            addView(obj, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 52, 24, 0, 0));
+            addView(obj, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, tgLine, Gravity.TOP | Gravity.LEFT, 52, 24, 0, 0));
 
             objHint = new SimpleTextView(context);
-            objHint.setTextSize(14);
+            objHint.setTextSizePx(tgTextPx);
             objHint.setText(LocaleController.getString(R.string.TapForForwardingOptions));
             objHint.setAlpha(0f);
-            addView(objHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 52, 24, 0, 0));
+            addView(objHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, tgLine, Gravity.TOP | Gravity.LEFT, 52, 24, 0, 0));
 
             SpoilerEffect replySpoilerEffect = new SpoilerEffect();
             image = new BackupImageView(context) {
@@ -181,6 +188,13 @@ public class ChatReplyContainer extends FrameLayout {
             obj.setTextColor(Theme.getColor(Theme.key_glass_defaultText, resourcesProvider));
             obj.setLinkTextColor(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider));
             objHint.setTextColor(Theme.getColor(Theme.key_glass_defaultText, resourcesProvider));
+        }
+        @Override
+        public void addColorKeys(HashSet<Integer> colors) {
+            colors.add(Theme.key_chat_replyPanelIcons);
+            colors.add(Theme.key_chat_replyPanelName);
+            colors.add(Theme.key_glass_defaultText);
+            colors.add(Theme.key_chat_messageLinkIn);
         }
     }
 

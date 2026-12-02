@@ -23,5 +23,8 @@ public class URLSpanNoUnderlineBold extends URLSpanNoUnderline {
         super.updateDrawState(ds);
         ds.setTypeface(AndroidUtilities.bold());
         ds.setUnderlineText(false);
+        if (org.transgram.a11y.LowVisionChat.enabled()) { // TransGram: links are not told apart by color alone
+            ds.setUnderlineText(true);
+        }
     }
 }

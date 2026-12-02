@@ -5,7 +5,7 @@ import java.util.List;
 
 /** Plain description of one message for speech. Filled by MessageSpeechAdapter. */
 public class SpeechInput {
-    public enum Kind { TEXT, PHOTO, VIDEO, VOICE, ROUND_VIDEO, MUSIC, GIF, STICKER, FILE, POLL, LOCATION, CONTACT, OTHER_MEDIA }
+    public enum Kind { TEXT, PHOTO, VIDEO, VOICE, ROUND_VIDEO, MUSIC, GIF, STICKER, FILE, POLL, TODO, LOCATION, CONTACT, OTHER_MEDIA }
     public enum Status { NONE, SENDING, UNREAD, READ, FAILED }
 
     public static final class Reaction {
@@ -31,6 +31,12 @@ public class SpeechInput {
     public String stickerEmoji;
     public String musicTitle;
     public String pollQuestion;
+    /** Poll type and state; null when unknown. */
+    public BubbleElementSpeech.PollInfo poll;
+    /** Checklist (Kind.TODO) title and progress. */
+    public String todoTitle;
+    public int todoDone;
+    public int todoTotal;
     public String forwardFrom;
     public String replyToName;
     public String replyToText;

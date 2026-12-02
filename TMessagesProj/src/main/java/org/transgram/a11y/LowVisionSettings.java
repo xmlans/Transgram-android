@@ -10,13 +10,14 @@ import org.telegram.ui.ActionBar.Theme;
 public final class LowVisionSettings {
     private static volatile LowVisionSettings cached;
     public final int uiPercent;
-    public final boolean largeControls, focusOutline, highContrast;
+    public final boolean largeControls, focusOutline, highContrast, chatContrast;
 
-    private LowVisionSettings(int percent, boolean controls, boolean focus, boolean contrast) {
+    private LowVisionSettings(int percent, boolean controls, boolean focus, boolean contrast, boolean chat) {
         uiPercent = Math.max(100, Math.min(130, percent));
         largeControls = controls;
         focusOutline = focus;
         highContrast = contrast;
+        chatContrast = chat;
     }
 
     private static SharedPreferences preferences() {
@@ -26,12 +27,12 @@ public final class LowVisionSettings {
     public static LowVisionSettings get() {
         LowVisionSettings settings = cached;
         if (settings != null) return settings;
-        if (ApplicationLoader.applicationContext == null) return new LowVisionSettings(100, false, false, false);
+        if (ApplicationLoader.applicationContext == null) return new LowVisionSettings(100, false, false, false, false);
         SharedPreferences p = preferences();
         // Read each key independently so one malformed preference does not disable the others.
         int percent = 100;
         try { percent = p.getInt("ui_percent", 100); } catch (ClassCastException ignored) {}
-        return cached = new LowVisionSettings(percent, flag(p, "large_controls"), flag(p, "focus_outline"), flag(p, "high_contrast"));
+        return cached = new LowVisionSettings(percent, flag(p, "large_controls"), flag(p, "focus_outline"), flag(p, "high_contrast"), flag(p, "chat_contrast"));
     }
 
     private static boolean flag(SharedPreferences p, String key) {
@@ -47,6 +48,11 @@ public final class LowVisionSettings {
         return LowVisionPolicy.compactText(baseDp, get().uiPercent);
     }
 
+    /** Chat text field size in dp: never smaller than message text, 18dp at the defaults. */
+    public static float inputText() {
+        return LowVisionPolicy.inputTextSize(get().uiPercent, SharedConfig.fontSize);
+    }
+
     public static int rowHeight(int baseDp) {
         LowVisionSettings s = get();
         return LowVisionPolicy.rowHeight(baseDp, s.uiPercent, s.largeControls);
@@ -60,6 +66,7 @@ public final class LowVisionSettings {
     public static void setLargeControls(boolean enabled) { setFlag("large_controls", enabled); }
     public static void setFocusOutline(boolean enabled) { setFlag("focus_outline", enabled); }
     public static void setHighContrast(boolean enabled) { setFlag("high_contrast", enabled); }
+    public static void setChatContrast(boolean enabled) { setFlag("chat_contrast", enabled); }
 
     private static void setFlag(String key, boolean value) {
         preferences().edit().putBoolean(key, value).apply();

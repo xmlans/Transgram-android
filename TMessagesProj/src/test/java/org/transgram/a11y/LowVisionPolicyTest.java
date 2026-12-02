@@ -49,4 +49,13 @@ public class LowVisionPolicyTest {
             }
         }
     }
+
+    @Test public void inputTextNeverShrinksBelowMessagesOrTheOldSize() {
+        assertEquals(18f, LowVisionPolicy.inputTextSize(100, 16), .001f);
+        assertEquals(23.4f, LowVisionPolicy.inputTextSize(130, 16), .001f);
+        assertEquals(30f, LowVisionPolicy.inputTextSize(100, 30), .001f);
+        assertEquals(23.4f, LowVisionPolicy.inputTextSize(130, 20), .001f);
+        assertEquals(18f, LowVisionPolicy.inputTextSize(-5, 4), .001f);   // clamped to 100% and size 12
+        assertEquals(30f, LowVisionPolicy.inputTextSize(900, 99), .001f); // clamped to 130% and size 30
+    }
 }

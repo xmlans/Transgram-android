@@ -20,10 +20,15 @@ import org.telegram.ui.Components.UniversalRecyclerView;
 
 import java.util.ArrayList;
 
-/** TransGram: "Features" page — bilingual translation and 18+ media masking (moved here from Appearance). */
+/** TransGram: "Features" page — translation, 18+ masking, info display, message menu and link cleaning. */
 public class FeaturesSettingsActivity extends BaseFragment {
     private static final int ID_BILINGUAL = 1;
     private static final int ID_NSFW = 2;
+    private static final int ID_PROFILE_ID_DC = 3;
+    private static final int ID_EXACT_NUMBERS = 4;
+    private static final int ID_MENU_DETAILS = 5;
+    private static final int ID_MENU_REPEAT = 6;
+    private static final int ID_CLEAN_LINKS = 7;
 
     private UniversalRecyclerView listView;
 
@@ -52,16 +57,50 @@ public class FeaturesSettingsActivity extends BaseFragment {
         items.add(UItem.asShadow(getString(R.string.TransGramBilingualInfo)));
         items.add(UItem.asCheck(ID_NSFW, getString(R.string.TransGramNsfwProtection)).setChecked(SharedConfig.nsfwProtection));
         items.add(UItem.asShadow(getString(R.string.TransGramNsfwProtectionInfo)));
+
+        items.add(UItem.asHeader(getString(R.string.TgInfoHeader)));
+        items.add(UItem.asCheck(ID_PROFILE_ID_DC, getString(R.string.TgProfileIdDc)).setChecked(SharedConfig.tgProfileIdDc));
+        items.add(UItem.asShadow(getString(R.string.TgProfileIdDcInfo)));
+        items.add(UItem.asCheck(ID_EXACT_NUMBERS, getString(R.string.TgExactNumbers)).setChecked(SharedConfig.tgExactNumbers));
+        items.add(UItem.asShadow(getString(R.string.TgExactNumbersInfo)));
+
+        items.add(UItem.asHeader(getString(R.string.TgMenuHeader)));
+        items.add(UItem.asCheck(ID_MENU_DETAILS, getString(R.string.TgMenuDetails)).setChecked(SharedConfig.tgMenuDetails));
+        items.add(UItem.asCheck(ID_MENU_REPEAT, getString(R.string.TgMenuRepeat)).setChecked(SharedConfig.tgMenuRepeat));
+        items.add(UItem.asShadow(getString(R.string.TgMenuInfo)));
+
+        items.add(UItem.asHeader(getString(R.string.TgPrivacyHeader)));
+        items.add(UItem.asCheck(ID_CLEAN_LINKS, getString(R.string.TgCleanLinks)).setChecked(SharedConfig.tgCleanLinks));
+        items.add(UItem.asShadow(getString(R.string.TgCleanLinksInfo)));
+
         items.add(UItem.asShadow(getString(R.string.TransGramSettingsInfo)));
     }
 
     private void onClick(UItem item, View view, int position, float x, float y) {
-        if (item.id == ID_BILINGUAL) {
-            SharedConfig.toggleBilingualTranslation();
-        } else if (item.id == ID_NSFW) {
-            SharedConfig.toggleNsfwProtection();
-        } else {
-            return;
+        switch (item.id) {
+            case ID_BILINGUAL:
+                SharedConfig.toggleBilingualTranslation();
+                break;
+            case ID_NSFW:
+                SharedConfig.toggleNsfwProtection();
+                break;
+            case ID_PROFILE_ID_DC:
+                SharedConfig.toggleTgProfileIdDc();
+                break;
+            case ID_EXACT_NUMBERS:
+                SharedConfig.toggleTgExactNumbers();
+                break;
+            case ID_MENU_DETAILS:
+                SharedConfig.toggleTgMenuDetails();
+                break;
+            case ID_MENU_REPEAT:
+                SharedConfig.toggleTgMenuRepeat();
+                break;
+            case ID_CLEAN_LINKS:
+                SharedConfig.toggleTgCleanLinks();
+                break;
+            default:
+                return;
         }
         if (listView != null && listView.adapter != null) listView.adapter.update(true);
     }

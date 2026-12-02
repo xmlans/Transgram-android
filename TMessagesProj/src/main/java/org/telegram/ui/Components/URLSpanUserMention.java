@@ -50,5 +50,8 @@ public class URLSpanUserMention extends URLSpanNoUnderline {
         } else {
             p.setUnderlineText(false);
         }
+        if (org.transgram.a11y.LowVisionChat.enabled()) { // TransGram: links are not told apart by color alone
+            p.setUnderlineText(true);
+        }
     }
 }

@@ -14,7 +14,7 @@ import java.util.ArrayList;
 
 /** Kept separate from speech/OCR settings so neither master switch can hide these rows. */
 public final class LowVisionRows {
-    private static final int MESSAGE = 400, UI = 401, CONTROLS = 402, FOCUS = 403, CONTRAST = 404;
+    private static final int MESSAGE = 400, UI = 401, CONTROLS = 402, FOCUS = 403, CONTRAST = 404, CHAT_CONTRAST = 405;
     private static final int[] PERCENT = {100, 115, 130};
     private LowVisionRows() {}
 
@@ -26,11 +26,12 @@ public final class LowVisionRows {
         items.add(UItem.asCheck(CONTROLS, getString(R.string.TgLowVisionControls)).setChecked(s.largeControls));
         items.add(UItem.asCheck(FOCUS, getString(R.string.TgLowVisionFocus)).setChecked(s.focusOutline));
         items.add(UItem.asCheck(CONTRAST, getString(R.string.TgLowVisionContrast)).setChecked(s.highContrast));
+        items.add(UItem.asCheck(CHAT_CONTRAST, getString(R.string.TgLowVisionChatContrast)).setChecked(s.chatContrast));
         items.add(UItem.asShadow(getString(R.string.TgLowVisionInfo)));
     }
 
     public static boolean onClick(BaseFragment fragment, int id) {
-        if (id < MESSAGE || id > CONTRAST) return false;
+        if (id < MESSAGE || id > CHAT_CONTRAST) return false;
         if (fragment.getParentActivity() == null) return true;
         if (id == MESSAGE) {
             String[] sizes = new String[19];
@@ -55,6 +56,7 @@ public final class LowVisionRows {
             if (id == CONTROLS) LowVisionSettings.setLargeControls(!s.largeControls);
             if (id == FOCUS) LowVisionSettings.setFocusOutline(!s.focusOutline);
             if (id == CONTRAST) LowVisionSettings.setHighContrast(!s.highContrast);
+            if (id == CHAT_CONTRAST) LowVisionSettings.setChatContrast(!s.chatContrast);
             rebuild(fragment);
         }
         return true;

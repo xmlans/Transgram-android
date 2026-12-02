@@ -48,5 +48,7 @@
     <item type="id" name="sg_send_uncompressed" />
     <item type="id" name="sg_rec_toggle_mode" />
     <item type="id" name="sg_act_open_image" />
+    <item type="id" name="sg_act_copy_link" />
     <item type="id" name="ocr_download_completion" />
+    <item type="id" name="lowvision_focus_overlay" />
 </resources>

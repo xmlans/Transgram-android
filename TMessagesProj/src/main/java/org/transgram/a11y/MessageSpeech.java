@@ -78,7 +78,18 @@ public final class MessageSpeech {
             case POLL:
                 sb.append(f.label(Label.POLL));
                 if (in.pollQuestion != null) sb.append(' ').append(in.pollQuestion);
+                if (in.poll != null) {
+                    String summary = BubbleElementSpeech.pollSummary(in.poll, s.preset(), f);
+                    if (!summary.isEmpty()) sb.append(f.separator()).append(summary);
+                }
                 break;
+            case TODO: {
+                sb.append(f.label(Label.TODO));
+                if (in.todoTitle != null) sb.append(' ').append(in.todoTitle);
+                String progress = BubbleElementSpeech.todoProgress(in.todoDone, in.todoTotal, s.preset(), f);
+                if (!progress.isEmpty()) sb.append(f.separator()).append(progress);
+                break;
+            }
             case LOCATION: sb.append(f.label(Label.LOCATION)); break;
             case CONTACT: sb.append(f.label(Label.CONTACT)); break;
             case OTHER_MEDIA: sb.append(f.label(Label.MEDIA)); break;

@@ -105,11 +105,23 @@ public final class MessageSpeechAdapter {
         } else if (m.isPhoto()) {
             in.kind = SpeechInput.Kind.PHOTO;
         } else if (m.type == MessageObject.TYPE_POLL) {
-            in.kind = SpeechInput.Kind.POLL;
             TLRPC.MessageMedia media = MessageObject.getMedia(m.messageOwner);
-            if (media instanceof TLRPC.TL_messageMediaPoll) {
-                TLRPC.Poll poll = ((TLRPC.TL_messageMediaPoll) media).poll;
-                if (poll != null && poll.question != null) in.pollQuestion = poll.question.text;
+            if (media instanceof TLRPC.TL_messageMediaToDo) { // checklists share the poll message type (13.2)
+                TLRPC.TL_messageMediaToDo todo = (TLRPC.TL_messageMediaToDo) media;
+                in.kind = SpeechInput.Kind.TODO;
+                if (todo.todo != null) {
+                    if (todo.todo.title != null) in.todoTitle = todo.todo.title.text;
+                    in.todoTotal = todo.todo.list.size();
+                }
+                in.todoDone = todoDoneCount(todo);
+            } else {
+                in.kind = SpeechInput.Kind.POLL;
+                if (media instanceof TLRPC.TL_messageMediaPoll) {
+                    TLRPC.TL_messageMediaPoll mediaPoll = (TLRPC.TL_messageMediaPoll) media;
+                    TLRPC.Poll poll = mediaPoll.poll;
+                    if (poll != null && poll.question != null) in.pollQuestion = poll.question.text;
+                    if (poll != null) in.poll = pollInfo(poll, mediaPoll.results);
+                }
             }
         } else if (m.type == MessageObject.TYPE_GEO) {
             in.kind = SpeechInput.Kind.LOCATION;
@@ -152,5 +164,40 @@ public final class MessageSpeechAdapter {
             out.add(new SpeechInput.Reaction(emoji, rc.count, rc.chosen));
         }
         return out;
+    }
+
+    static BubbleElementSpeech.PollInfo pollInfo(TLRPC.Poll poll, TLRPC.PollResults results) {
+        BubbleElementSpeech.PollInfo info = new BubbleElementSpeech.PollInfo();
+        info.quiz = poll.quiz;
+        info.multiple = poll.multiple_choice;
+        info.anonymous = !poll.public_voters;
+        info.closed = poll.closed;
+        if (results != null) {
+            info.totalVoters = results.total_voters;
+            for (TLRPC.PollAnswerVoters voters : results.results) {
+                if (voters != null && voters.chosen) {
+                    info.voted = true;
+                    break;
+                }
+            }
+        }
+        return info;
+    }
+
+    static int todoDoneCount(TLRPC.TL_messageMediaToDo todo) {
+        if (todo.todo == null) return 0;
+        int done = 0;
+        for (TLRPC.TodoItem item : todo.todo.list) {
+            if (item != null && completionOf(todo, item.id) != null) done++;
+        }
+        return done;
+    }
+
+    /** The completion record of one checklist item, or null when it is not done. */
+    public static TLRPC.TodoCompletion completionOf(TLRPC.TL_messageMediaToDo todo, int itemId) {
+        for (TLRPC.TodoCompletion completion : todo.completions) {
+            if (completion != null && completion.id == itemId) return completion;
+        }
+        return null;
     }
 }

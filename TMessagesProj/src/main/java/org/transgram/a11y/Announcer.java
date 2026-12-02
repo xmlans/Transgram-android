@@ -162,6 +162,7 @@ public final class Announcer {
             case STICKER: l = SpeechFormat.Label.STICKER; break;
             case FILE: l = SpeechFormat.Label.FILE; break;
             case POLL: l = SpeechFormat.Label.POLL; break;
+            case TODO: l = SpeechFormat.Label.TODO; break;
             case LOCATION: l = SpeechFormat.Label.LOCATION; break;
             case CONTACT: l = SpeechFormat.Label.CONTACT; break;
             default: l = SpeechFormat.Label.MEDIA; break;
