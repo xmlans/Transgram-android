@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="meta.title">TransGram · 温柔好用的 Telegram 第三方客户端</title>
+  <meta name="description" data-i18n-attr="content:meta.description" content="TransGram 是基于 Telegram 官方开源代码的安卓第三方客户端：蓝粉白主题、双语翻译、链接去跟踪，对读屏和低视力用户友好。">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#5BCEFA">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141826">
+  <link rel="icon" type="image/png" href="assets/icon-512.png">
+  <link rel="apple-touch-icon" href="assets/icon-512.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="i18n.js" defer></script>
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="nav.skip">跳到主要内容</a>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#top">
+        <img src="assets/icon-512.png" alt="" width="36" height="36">
+        <span>TransGram</span>
+      </a>
+      <nav class="topnav" aria-label="页面导航" data-i18n-attr="aria-label:nav.label">
+        <a class="nav-hide-sm" href="#features" data-i18n="nav.features">功能</a>
+        <a class="nav-hide-sm" href="#accessibility" data-i18n="nav.a11y">无障碍</a>
+        <a class="nav-download" href="#download" data-i18n="nav.download">下载</a>
+      </nav>
+      <div class="lang-switch" data-lang-switch hidden role="group" aria-label="语言" data-i18n-attr="aria-label:lang.label">
+        <button type="button" data-lang="zh" lang="zh-CN" aria-label="中文" aria-pressed="true">中</button>
+        <button type="button" data-lang="en" lang="en" aria-label="EN, English" aria-pressed="false">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="wrap hero-inner">
+        <div class="hero-text">
+          <p class="eyebrow"><span aria-hidden="true">✦</span><span data-i18n="hero.eyebrow">为每个人设计的聊天</span></p>
+          <h1 id="hero-title">TransGram</h1>
+          <p class="hero-lead" data-i18n="hero.lead">温柔、好用、对读屏友好的 Telegram 第三方客户端</p>
+          <div class="hero-actions" id="download">
+            <a class="btn btn-primary" data-link="releases" href="https://github.com/xmlans/Transgram-android/releases/latest">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v11M7 10l5 5 5-5M5 19h14"/></svg>
+              <span data-i18n="hero.download">下载 Android 版</span>
+            </a>
+            <a class="btn btn-ghost" data-link="repo" href="https://github.com/xmlans/Transgram-android" data-i18n="hero.source">查看源代码</a>
+          </div>
+          <p class="hero-meta" data-i18n="hero.meta">版本 13.2.2 · Android 6.0 及以上 · 仅 arm64</p>
+        </div>
+
+        <div class="hero-art">
+          <span class="sparkle s1" aria-hidden="true">✦</span>
+          <span class="sparkle s2" aria-hidden="true">✦</span>
+          <span class="sparkle s3" aria-hidden="true">✦</span>
+          <svg class="trail" viewBox="0 0 170 90" aria-hidden="true" focusable="false"><path d="M4 86C48 80 104 54 166 6" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 16"/></svg>
+          <svg class="plane" viewBox="0 0 120 84" aria-hidden="true" focusable="false">
+            <polygon points="4,48 116,6 42,60" fill="#FFFFFF" stroke="#1C6FB5" stroke-width="2" stroke-linejoin="round"/>
+            <polygon points="116,6 42,60 56,80" fill="#F5A9B8" stroke="#B23A64" stroke-width="2" stroke-linejoin="round"/>
+            <line x1="42" y1="60" x2="116" y2="6" stroke="#5BCEFA" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+          <div class="phone" role="img" aria-label="TransGram 聊天界面示意图：一条日语消息下方显示中文译文" data-i18n-attr="aria-label:hero.phoneLabel">
+            <div class="phone-screen">
+              <div class="chat-head">
+                <span class="avatar">H</span>
+                <span>
+                  <span class="chat-name">Hoshi</span>
+                  <span class="chat-status" data-i18n="chat.status">在线</span>
+                </span>
+              </div>
+              <div class="chat-body">
+                <p class="bubble in" data-i18n="chat.msg1">今晚一起看星星吗？</p>
+                <div class="bubble in">
+                  <p lang="ja">今夜は空がとても澄んでるね</p>
+                  <p class="translation" data-i18n="chat.msg2tr">今晚的天空好清澈呀</p>
+                </div>
+                <p class="bubble out" data-i18n="chat.msg3">好呀，我带零食！</p>
+              </div>
+              <div class="chat-input" data-i18n="chat.input">消息</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="notice" role="note">
+      <div class="wrap">
+        <p>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg>
+          <span data-i18n="notice">TransGram 基于 Telegram 官方开源代码，是第三方客户端，与 Telegram 官方无关。</span>
+        </p>
+      </div>
+    </div>
+
+    <section class="section" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <p class="kicker" data-i18n="features.kicker">功能</p>
+        <h2 id="features-title" data-i18n="features.title">日常聊天，多一点贴心</h2>
+        <p class="section-lead" data-i18n="features.lead">在官方 Telegram 的基础上，加了这些小改进。</p>
+        <div class="card-grid">
+          <article class="card card-wide tone-blue">
+            <span class="chip" data-i18n="f1.chip">外观</span>
+            <h3 data-i18n="f1.title">蓝粉白主题与圆角界面</h3>
+            <p data-i18n="f1.body">默认就是柔和的蓝粉白配色，气泡、按钮和对话框都更圆润，白天和夜间各有一套。</p>
+            <svg class="card-art" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="14" y="14" width="68" height="68" rx="24"/><path d="M48 30l5 12 12 5-12 5-5 12-5-12-12-5 12-5z"/></svg>
+          </article>
+          <article class="card tone-pink">
+            <span class="chip" data-i18n="f2.chip">翻译</span>
+            <h3 data-i18n="f2.title">双语翻译</h3>
+            <p data-i18n="f2.body">翻译消息时原文在上、译文在下，对照着看，不用来回切换。</p>
+            <svg class="card-art" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="10" y="16" width="52" height="34" rx="14"/><rect x="34" y="46" width="52" height="34" rx="14"/><path d="M22 33h28M46 63h28"/></svg>
+          </article>
+          <article class="card tone-lilac">
+            <span class="chip" data-i18n="f3.chip">安心</span>
+            <h3 data-i18n="f3.title">18+ 媒体遮罩</h3>
+            <p data-i18n="f3.body">打开后，标记为 18+ 的群组和频道里的图片和视频会先遮住，想看再点开。默认关闭，不会绕过官方的年龄验证。</p>
+            <svg class="card-art" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 48s14-24 38-24 38 24 38 24-14 24-38 24-38-24-38-24z"/><circle cx="48" cy="48" r="10"/><path d="M18 78L78 18"/></svg>
+          </article>
+          <article class="card card-wide tone-pink">
+            <span class="chip" data-i18n="f4.chip">隐私</span>
+            <h3 data-i18n="f4.title">链接去跟踪</h3>
+            <p data-i18n="f4.body">发出链接前去掉常见的跟踪参数。b23.tv、小红书、抖音等短链接会先展开成原地址再清理，展开时会访问一次短链接所在的网站。可以在设置里关掉。</p>
+            <svg class="card-art" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="10" y="34" width="44" height="28" rx="14"/><rect x="42" y="34" width="44" height="28" rx="14"/><path d="M74 12v12M68 18h12M20 76v8M16 80h8"/></svg>
+          </article>
+          <article class="card tone-blue">
+            <span class="chip" data-i18n="f5.chip">小工具</span>
+            <h3 data-i18n="f5.title">实用信息</h3>
+            <p data-i18n="f5.body">资料页显示用户 ID 和所在机房，可以查看消息详情，观看数、成员数等显示完整数字，还能一键复读别人的消息。</p>
+            <svg class="card-art" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="10" y="20" width="76" height="56" rx="14"/><circle cx="34" cy="44" r="8"/><path d="M24 62c3-6 17-6 20 0M54 40h20M54 52h14"/></svg>
+          </article>
+          <article class="card tone-lilac">
+            <span class="chip" data-i18n="f6.chip">多账号</span>
+            <h3 data-i18n="f6.title">最多 4 个账号</h3>
+            <p data-i18n="f6.body">不需要 Premium，同时登录最多 4 个账号，随时切换。</p>
+            <svg class="card-art" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="34" cy="38" r="12"/><circle cx="62" cy="38" r="12"/><path d="M14 74c4-12 36-12 40 0M42 74c4-12 36-12 40 0"/></svg>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-soft" id="accessibility" aria-labelledby="a11y-title">
+      <div class="wrap">
+        <p class="kicker" data-i18n="a11y.kicker">无障碍</p>
+        <h2 id="a11y-title" data-i18n="a11y.title">每个人都能好好聊天</h2>
+        <p class="section-lead" data-i18n="a11y.lead">为盲人和低视力用户认真打磨过。这些功能默认关闭，可以在“设置 → 无障碍”里打开。</p>
+        <div class="a11y-grid">
+          <article class="a11y-card">
+            <div class="a11y-icon"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 12h5l7-6v20l-7-6H6z"/><path d="M22 11a7 7 0 0 1 0 10M25.5 7.5a12 12 0 0 1 0 17"/></svg></div>
+            <h3 data-i18n="a1.title">TalkBack 读屏</h3>
+            <p data-i18n="a1.body">消息朗读分简洁、标准、详细三档。气泡里的链接、投票选项、机器人按钮和待办事项都能单独聚焦、单独操作。</p>
+          </article>
+          <article class="a11y-card">
+            <div class="a11y-icon"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 11V7a2 2 0 0 1 2-2h4M21 5h4a2 2 0 0 1 2 2v4M27 21v4a2 2 0 0 1-2 2h-4M11 27H7a2 2 0 0 1-2-2v-4"/><path d="M11 13h10M11 19h7"/></svg></div>
+            <h3 data-i18n="a2.title">离线图片文字识别</h3>
+            <p data-i18n="a2.body">图片里的文字直接在手机上识别并读出来，不上传图片。识别模型用到时才下载，可以随时删除。需要 Android 7.0 及以上。</p>
+          </article>
+          <article class="a11y-card">
+            <div class="a11y-icon"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="19" r="5"/><circle cx="23" cy="19" r="5"/><path d="M14 19h4M4 19L6 9M28 19L26 9"/></svg></div>
+            <h3 data-i18n="a3.title">低视力模式</h3>
+            <p data-i18n="a3.body">放大消息和界面文字、加大按钮、清晰的焦点轮廓，还有黑白高对比度聊天。不开 TalkBack 也能用。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <img src="assets/icon-512.png" alt="" width="40" height="40">
+        <div>
+          <b>TransGram</b>
+          <p data-i18n="footer.tagline">为每个人设计的 Telegram 第三方客户端。</p>
+        </div>
+      </div>
+      <nav class="footer-links" aria-label="页脚链接" data-i18n-attr="aria-label:footer.navLabel">
+        <ul>
+          <li><a href="https://telegram.org/privacy" data-i18n="footer.privacy">隐私政策</a></li>
+          <li><a href="https://telegram.org/tos" data-i18n="footer.terms">服务条款</a></li>
+          <li><a data-link="repo" href="https://github.com/xmlans/Transgram-android" data-i18n="footer.source">源代码</a></li>
+          <li><a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.html" data-i18n="footer.license">许可证：GPL-2.0（和官方 Telegram 安卓客户端相同）</a></li>
+        </ul>
+      </nav>
+      <p class="footer-note" data-i18n="footer.note">TransGram 是基于 Telegram 官方开源代码的第三方客户端，与 Telegram 官方无关。隐私政策和服务条款以 Telegram 官方页面为准。</p>
+      <p class="footer-copy">© 2026 TransGram</p>
+    </div>
+  </footer>
+</body>
+</html>
