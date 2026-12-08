@@ -11964,4 +11964,17 @@
     <string name="TgOcrFailed">Download failed. Tap Retry to continue.</string>
     <string name="TgOcrDeleting">Removing model…</string>
     <string name="TgOcrDeleteFailed">Could not remove all files. Please try again.</string>
+    <!-- TransGram: Settings → Check for updates (GitHub Releases) -->
+    <string name="TgCheckUpdates">Check for updates</string>
+    <string name="TgUpdateLatest">You have the latest version (%1$s).</string>
+    <string name="TgUpdateAvailable">New version %1$s</string>
+    <string name="TgUpdateCurrent">Your version: %1$s</string>
+    <string name="TgUpdateSize">Download size: %1$s</string>
+    <string name="TgUpdateNoApk">This release has no APK file. Open the release page to see it.</string>
+    <string name="TgUpdateDownload">Download and install</string>
+    <string name="TgUpdateOpenPage">Open release page</string>
+    <string name="TgUpdateDownloading">Downloading the update…</string>
+    <string name="TgUpdateCheckFailed">Could not check for updates. Check your internet connection, or open the release page in your browser.</string>
+    <string name="TgUpdateDownloadFailed">The download did not finish. Try again, or download the APK from the release page.</string>
+    <string name="TgUpdateChecksumFailed">The downloaded file does not match the checksum published with the release, so it was deleted. Download the APK from the release page instead.</string>
 </resources>

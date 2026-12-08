@@ -327,6 +327,15 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         listView.setSectionsDrawBackground(true);
         BaseFragmentSimpleGlass.setListViewParams(listView, 0, 0, dp(12), additionNavigationBarHeight);
         listView.setClipToPadding(false);
+        if (hasMainTabs) {
+            // TransGram: show bulletins above the floating main tab bar instead of behind it
+            org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
+                @Override
+                public int getBottomOffset(int tag) {
+                    return navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN);
+                }
+            });
+        }
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
@@ -495,6 +504,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        org.telegram.ui.Components.Bulletin.removeDelegate(this); // TransGram
         if (observersGroup != null) {
             observersGroup.removeAllObservers();
             observersGroup = null;
@@ -844,6 +854,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         items.add(SettingCell.Factory.of(18, IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom, R.drawable.settings_faq, getString(R.string.TelegramFAQ)));
         items.add(SettingCell.Factory.of(23, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_features, getString(R.string.TelegramFeatures)));
         items.add(SettingCell.Factory.of(19, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_policy, getString(R.string.PrivacyPolicy)));
+        // TransGram: check GitHub Releases for a newer TransGram APK; the value shows this build's release
+        items.add(SettingCell.Factory.of(2002, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_update, getString(R.string.TgCheckUpdates), null, org.transgram.update.UpdateUi.currentRelease()));
 
         if (SharedSettings.experimentalSettingsAllowed.get()) {
             items.add(UItem.asShadow(null));
@@ -925,6 +937,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 break;
             case 2001: // TransGram: features
                 presentSettingFragment(new FeaturesSettingsActivity());
+                break;
+            case 2002: // TransGram: check for updates
+                org.transgram.update.UpdateUi.check(this);
                 break;
             case 1:
                 presentSettingFragment(new UserInfoActivity());

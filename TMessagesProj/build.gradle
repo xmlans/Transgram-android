@@ -154,6 +154,8 @@ android {
         def tgAppHash = getProps("TG_APP_HASH") ?: ""
         buildConfigField "int", "TG_APP_ID", (tgAppId ? tgAppId : "0")
         buildConfigField "String", "TG_APP_HASH", "\"" + tgAppHash + "\""
+        // TransGram: release name for the update check (gradle.properties TRANSGRAM_RELEASE)
+        buildConfigField "String", "TG_RELEASE", "\"" + (project.findProperty("TRANSGRAM_RELEASE") ?: APP_VERSION_NAME) + "\""
         targetSdkVersion 36
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
