@@ -27,6 +27,8 @@ import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.transgram.a11y.Announcer;
 import org.transgram.a11y.Feedback;
+import org.transgram.a11y.SpeechFormat;
+import org.transgram.a11y.SpoilerGuard;
 import org.transgram.a11y.TransGramA11y;
 
 import java.io.File;
@@ -116,7 +118,13 @@ public final class OcrUi {
         d.gif = m.isGif();
         d.secret = m.needDrawBluredPreview() || m.isSecretMedia();
         d.sending = m.getId() <= 0 || m.isSending();
+        d.covered = isCovered(m);
         return d;
+    }
+
+    /** The user does not see the picture yet: 18+ mask, Telegram's sensitive-content blur or a media spoiler. */
+    private static boolean isCovered(MessageObject m) {
+        return m.isHiddenSensitive() || SpoilerGuard.coversMedia(m);
     }
 
     /** A photo or still-image file (not a sticker, GIF, self-destructing or unsent media). */
@@ -128,6 +136,7 @@ public final class OcrUi {
     public static String imageNodeText(MessageObject m) {
         if (m == null) return org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.SgImage);
         if (m.isHiddenSensitive()) return org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.SgMediaHidden);
+        if (SpoilerGuard.coversMedia(m)) return TransGramA11y.format().label(SpeechFormat.Label.SPOILER);
         final String text = RecognitionHub.isSupported() ? RecognitionHub.results().get(request(m, null)) : null;
         if (text == null || text.isEmpty()) return org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.SgImage);
         return org.telegram.messenger.LocaleController.formatString(org.telegram.messenger.R.string.SgImageWithText, text);
@@ -136,7 +145,7 @@ public final class OcrUi {
     /** The "read text in image" action is offered on this message (master switch, OCR switch, API level, picture). */
     public static boolean canOcr(MessageObject m) {
         if (m == null || m.messageOwner == null) return false;
-        return !m.isHiddenSensitive() && !ModelManagerActivity.isDeleting() && OcrEligibility.offer(TransGramA11y.isEnabled(), RecognitionSettings.ocrEnabled(), RecognitionHub.isSupported(), describe(m));
+        return !ModelManagerActivity.isDeleting() && OcrEligibility.offer(TransGramA11y.isEnabled(), RecognitionSettings.ocrEnabled(), RecognitionHub.isSupported(), describe(m));
     }
 
     private static RecognitionRequest request(MessageObject m, File file) {
@@ -145,11 +154,11 @@ public final class OcrUi {
 
     /**
      * Text to read after a picture's caption ("read text in images together with the message"): only a result that is
-     * already cached (nothing is recognised here), never for media hidden by the 18+ / sensitive mask. Null otherwise.
+     * already cached (nothing is recognised here), never for media under the 18+ / sensitive mask or a spoiler. Null otherwise.
      */
     public static String textForSpeech(MessageObject m) {
         if (m == null || m.messageOwner == null || !RecognitionHub.isSupported() || !RecognitionSettings.speakOcr()) return null;
-        if (m.isHiddenSensitive() || !OcrEligibility.isImage(describe(m))) return null;
+        if (isCovered(m) || !OcrEligibility.isImage(describe(m))) return null;
         return RecognitionHub.results().get(request(m, null));
     }
 
@@ -162,8 +171,8 @@ public final class OcrUi {
             speak(R.string.SgOcrErrUnsupported);
             return;
         }
-        if (m.isHiddenSensitive()) {
-            speak(R.string.SgOcrHidden);   // TransGram 18+ mask or Telegram's sensitive-content blur: never look inside
+        if (isCovered(m)) {
+            speak(R.string.SgOcrHidden);   // never look inside
             return;
         }
         final RecognitionRequest probe = request(m, null);

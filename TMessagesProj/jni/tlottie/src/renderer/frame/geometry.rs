@@ -136,8 +136,12 @@ pub(crate) fn flatten_path_reusing(data: &PathData, m: &Mat2x3, tolerance: f32, 
     let t_out = tan_out(i0);
     let t_in = tan_in(i1);
     if t_out.x == 0.0 && t_out.y == 0.0 && t_in.x == 0.0 && t_in.y == 0.0 {
-      points.push(p1d);
-      anchors.push(true);
+      if p1d.x != prev_dev.x || p1d.y != prev_dev.y {
+        points.push(p1d);
+        anchors.push(true);
+      } else if let Some(last) = anchors.last_mut() {
+        *last = true;
+      }
     } else {
       flatten_cubic(points, anchors, prev_dev, c1, c2, p1d, tolerance);
       // Open stroke caps use the first/last flattened chord direction.
@@ -340,7 +344,6 @@ pub(crate) fn clip_to_quad(c: &Contour, quad: &[Vec2; 4], budget: &crate::render
       let t = (ex * (a.y - p.y) - ey * (a.x - p.x)) / denom;
       Vec2::new(p.x + dpx * t.clamp(0.0, 1.0), p.y + dpy * t.clamp(0.0, 1.0))
     };
-    budget.work(pts.len())?;
     if pts.iter().all(&inside) {
       continue;
     }
@@ -407,7 +410,6 @@ pub(crate) fn clip_contour(c: &Contour, w: f32, h: f32, budget: &crate::renderer
         Vec2::new(a.x + (b.x - a.x) * t, bound_x)
       }
     };
-    budget.work(pts.len())?;
     if pts.iter().all(&inside) {
       continue;
     }
@@ -683,7 +685,6 @@ pub(crate) fn dash_polyline_bounded<'a>(
   offset: f32,
   budget: &'a crate::renderer::frame::budget::Budget,
 ) -> crate::Result<Vec<(Vec<Vec2>, Vec<bool>)>> {
-  budget.work(points.len())?;
   budget.points(points.len())?;
   let mut d = VDasher::new(points, anchors, closed, pattern, offset);
   d.budget = Some(budget);
@@ -933,15 +934,13 @@ impl<'a> VDasher<'a> {
     } else {
       // A complete pattern cycle consumes cycle_length. Allow an initial
       // partial cycle and a factor of two for f32 subtraction rounding. The
-      // work cap keeps the cycle/phase count below the precision at which a
-      // whole cycle could stop making progress. Charge all scans and splits
-      // here, before entering the dash loop (including discarded gaps).
+      // generated-point cap bounds the possible splits before entering the
+      // dash loop, including discarded gaps.
       #[cfg(feature = "cpu")]
       if let Some(budget) = self.budget {
         let cycles = ((2.0 * elem_len as f64 / self.cycle_length).ceil() as usize).saturating_add(1);
         let iterations = cycles.saturating_mul(2 * self.pairs.len());
-        let work = iterations.saturating_mul(verts.len().saturating_add(2 * self.pairs.len() + 2));
-        if let Err(error) = budget.work(work).and_then(|()| budget.points(iterations.saturating_mul(4))) {
+        if let Err(error) = budget.points(iterations.saturating_mul(4)) {
           self.error = Some(error);
           return;
         }
@@ -1087,5 +1086,27 @@ impl RasterMetrics {
     };
     let s = perim * density < (x1 - x0) * (y1 - y0);
     s
+  }
+}
+
+#[cfg(test)]
+mod flatten_tests {
+  use super::*;
+  use alloc::vec;
+
+  #[test]
+  fn flatten_path_collapses_consecutive_duplicate_straight_vertices() {
+    let mut vertices = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0)];
+    vertices.extend(core::iter::repeat_n(Vec2::new(10.0, 10.0), 400));
+    let zeros = vec![Vec2::ZERO; vertices.len()];
+    let data = PathData {
+      vertices,
+      in_tangents: zeros.clone(),
+      out_tangents: zeros,
+      closed: true,
+    };
+    let contour = flatten_path(&data, &Mat2x3::IDENTITY, 0.125);
+    assert_eq!(contour.points, vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 0.0)]);
+    assert_eq!(contour.anchors, vec![true; 4]);
   }
 }

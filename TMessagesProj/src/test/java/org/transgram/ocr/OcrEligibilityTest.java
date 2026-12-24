@@ -38,6 +38,16 @@ public class OcrEligibilityTest {
         assertFalse(OcrEligibility.isImage(null));
     }
 
+    /** 18+ mask or media spoiler: still a picture element, but its text must not be read before it is opened. */
+    @Test public void coveredPictureIsNotOfferedUntilItIsOpened() {
+        OcrEligibility.Media m = photo();
+        m.covered = true;
+        assertFalse(OcrEligibility.offer(true, true, true, m));
+        assertTrue(OcrEligibility.isImage(m));
+        m.covered = false;
+        assertTrue(OcrEligibility.offer(true, true, true, m));
+    }
+
     @Test public void stickersGifsSecretAndUnsentMediaAreNotOffered() {
         OcrEligibility.Media sticker = doc("image/webp");
         sticker.sticker = true;

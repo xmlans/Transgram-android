@@ -147,7 +147,7 @@ public final class Announcer {
     }
 
     static String textOf(MessageObject m) {
-        CharSequence t = m.messageText;
+        CharSequence t = SpoilerGuard.mask(m, m.messageText);
         if (t != null && t.toString().trim().length() > 0) return t.toString();
         SpeechFormat f = TransGramA11y.format();
         SpeechInput in = MessageSpeechAdapter.toInput(m, null, null);

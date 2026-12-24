@@ -24,6 +24,7 @@ import org.transgram.a11y.BubbleElementSpeech.LinkKind;
 import org.transgram.a11y.MessageSpeechAdapter;
 import org.transgram.a11y.SpeechFormat;
 import org.transgram.a11y.SpeechPreset;
+import org.transgram.a11y.SpoilerGuard;
 import org.transgram.a11y.TransGramA11y;
 
 /**
@@ -71,6 +72,24 @@ final class TgBubbleA11y {
         }
     }
 
+    /** Whether this part of the message text is under a spoiler the user has not revealed. */
+    static boolean isCovered(ChatMessageCell cell, CharSequence text, int start, int end) {
+        if (!TransGramA11y.isEnabled() || cell.currentMessageObject == null || start >= end) return false;
+        return SpoilerGuard.hides(cell.currentMessageObject, text, start, end);
+    }
+
+    static boolean isCovered(ChatMessageCell cell, ClickableSpan span, boolean caption) {
+        if (span == null || cell.currentMessageObject == null) return false;
+        CharSequence source = caption ? cell.currentMessageObject.caption : cell.currentMessageObject.messageText;
+        if (!(source instanceof Spannable)) return false;
+        int[] pos = cell.getRealSpanStartAndEnd((Spannable) source, span);
+        return isCovered(cell, source, pos[0], pos[1]);
+    }
+
+    static String coveredText() {
+        return format().label(SpeechFormat.Label.SPOILER);
+    }
+
     /** "More options" for the long press and a "Copy link" action. */
     static void addLinkActions(AccessibilityNodeInfo info) {
         info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, getString(R.string.SgActMoreOptions)));
@@ -78,7 +97,7 @@ final class TgBubbleA11y {
     }
 
     static void copyLink(ChatMessageCell cell, ClickableSpan span, boolean caption) {
-        if (span == null || cell.currentMessageObject == null) return;
+        if (span == null || cell.currentMessageObject == null || isCovered(cell, span, caption)) return;
         CharSequence source = caption ? cell.currentMessageObject.caption : cell.currentMessageObject.messageText;
         if (!(source instanceof Spannable)) return;
         int[] pos = cell.getRealSpanStartAndEnd((Spannable) source, span);

@@ -557,6 +557,7 @@ public class StoriesUtilities {
     }
 
     public static int getPredictiveUnreadState(StoriesController storiesController, long dialogId) {
+        if (org.transgram.simple.SimpleMode.stories()) return STATE_EMPTY; // TransGram
         if (dialogId == 0) {
             return STATE_EMPTY;
         }
@@ -1308,6 +1309,8 @@ public class StoriesUtilities {
                     hasStories = true;
                 } else if (drawHiddenStoriesAsSegments) {
                     hasStories = storiesController.hasHiddenStories();
+                } else if (org.transgram.simple.SimpleMode.stories()) { // TransGram: the avatar opens the profile or chat again
+                    hasStories = false;
                 } else {
                     if (dialogId > 0) {
                         hasStories = (MessagesController.getInstance(UserConfig.selectedAccount).getStoriesController().hasStories(dialogId) || user != null && !user.stories_unavailable && user.stories_max_id != null && user.stories_max_id.max_id > 0);

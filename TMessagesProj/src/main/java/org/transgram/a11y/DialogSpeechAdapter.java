@@ -36,7 +36,7 @@ public final class DialogSpeechAdapter {
                 TLRPC.User from = MessagesController.getInstance(last.currentAccount).getUser(last.messageOwner.from_id.user_id);
                 in.lastSender = from != null ? TransGramA11y.spokenName(UserObject.getFirstName(from)) : null;
             }
-            CharSequence text = last.messageText;
+            CharSequence text = SpoilerGuard.mask(last, last.messageText);
             if (text != null && text.length() > LAST_TEXT_CHARS) {
                 text = text.subSequence(0, LAST_TEXT_CHARS) + "…";
             }

@@ -20,8 +20,8 @@
 
 use core::arch::x86_64::{
   __m512, __m512i, _mm256_setr_epi16, _mm512_add_epi16, _mm512_add_ps, _mm512_and_ps, _mm512_castps_si512, _mm512_castsi128_si512, _mm512_castsi256_si512, _mm512_castsi512_ps, _mm512_castsi512_si256,
-  _mm512_cmp_ps_mask, _mm512_cmpeq_epi16_mask, _mm512_cmpeq_epi32_mask, _mm512_cvtepu8_epi16, _mm512_cvttps_epi32, _mm512_cvtusepi16_epi8, _mm512_extracti64x4_epi64, _mm512_inserti32x4,
-  _mm512_inserti64x4, _mm512_loadu_si512, _mm512_mask_i32gather_epi32, _mm512_mask_mov_epi32, _mm512_max_epi16, _mm512_max_ps, _mm512_min_epi16, _mm512_min_ps, _mm512_mul_ps, _mm512_mullo_epi16,
+  _mm512_cmp_ps_mask, _mm512_cmpeq_epi16_mask, _mm512_cmpeq_epi32_mask, _mm512_cmpge_epi32_mask, _mm512_cvtepu8_epi16, _mm512_cvttps_epi32, _mm512_cvtusepi16_epi8, _mm512_extracti64x4_epi64, _mm512_inserti32x4,
+  _mm512_inserti64x4, _mm512_loadu_si512, _mm512_mask_i32gather_epi32, _mm512_mask_mov_epi32, _mm512_max_epi16, _mm512_max_ps, _mm512_min_epi16, _mm512_min_epi32, _mm512_min_ps, _mm512_mul_ps, _mm512_mullo_epi16,
   _mm512_set1_epi16, _mm512_set1_epi32, _mm512_set1_ps, _mm512_setr_ps, _mm512_setzero_ps, _mm512_setzero_si512, _mm512_shufflehi_epi16, _mm512_shufflelo_epi16, _mm512_sqrt_ps, _mm512_srli_epi16,
   _mm512_storeu_si512, _mm512_sub_epi16, _mm512_sub_ps, _mm_cvtsi32_si128, _mm_unpacklo_epi16, _mm_unpacklo_epi8, _CMP_GE_OQ, _CMP_LT_OQ, _CMP_UNORD_Q,
 };
@@ -350,13 +350,17 @@ fn lut_indices(t: __m512, valid: u16, scale: __m512) -> __m512i {
 #[inline]
 #[target_feature(enable = "avx2,avx512f,avx512bw,avx512dq,avx512vl")]
 fn lut_gather(lut: &[u32], idx: __m512i) -> __m512i {
-  let sentinel = _mm512_cmpeq_epi32_mask(idx, _mm512_set1_epi32(-1));
-  let guard = 0xFFFF ^ sentinel;
-  // SAFETY: guard clears every sentinel lane; valid lanes are < lut.len() by
-  // construction of `lut_indices`.
+  if lut.is_empty() {
+    return _mm512_setzero_si512();
+  }
+  let max_idx = _mm512_set1_epi32((lut.len() - 1).min(i32::MAX as usize) as i32);
+  let clamped = _mm512_min_epi32(idx, max_idx);
+  let guard = _mm512_cmpge_epi32_mask(clamped, _mm512_setzero_si512());
+  // SAFETY: `lut` is non-empty, `guard` clears every negative/sentinel lane,
+  // and `clamped <= lut.len() - 1`, so all unmasked lanes are in bounds.
   #[allow(unsafe_code)]
   unsafe {
-    _mm512_mask_i32gather_epi32::<4>(_mm512_setzero_si512(), guard, idx, lut.as_ptr().cast())
+    _mm512_mask_i32gather_epi32::<4>(_mm512_setzero_si512(), guard, clamped, lut.as_ptr().cast())
   }
 }
 

@@ -418,7 +418,6 @@ static void module_serde(void)
     assert(JS_IsUndefined(result));
     JS_FreeValue(ctx, result);
     JS_FreeValue(ctx, ret);
-    JS_FreeValue(ctx, mod);
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
 }
@@ -2419,6 +2418,198 @@ static void uncatchable_interrupt_at_memory_limit(void)
     }
 }
 
+static int nth_call_interrupt_handler(JSContext *ctx, void *opaque)
+{
+    int *calls_left = (int *)opaque;
+    return --*calls_left <= 0;
+}
+
+typedef struct NativeLoop {
+    const char *setup;
+    const char *code;
+    bool completes;
+} NativeLoop;
+
+static void interrupt_native_loops(const NativeLoop *loops, size_t count)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        bool done = false;
+        int nth;
+
+        for (nth = 1; !done; nth++) {
+            JSRuntime *rt = new_runtime();
+            JSContext *ctx = JS_NewContext(rt);
+            JSValue ret, e;
+            const char *str;
+            uint64_t start, elapsed;
+            int calls_left = nth;
+
+            ret = eval(ctx, loops[i].setup);
+            assert(!JS_IsException(ret));
+            JS_FreeValue(ctx, ret);
+            JS_SetInterruptHandler(rt, nth_call_interrupt_handler, &calls_left);
+            start = js__hrtime_ns();
+            ret = eval(ctx, loops[i].code);
+            elapsed = js__hrtime_ns() - start;
+            JS_SetInterruptHandler(rt, NULL, NULL);
+            if (JS_IsException(ret)) {
+                assert(calls_left <= 0);
+                assert(elapsed < 1000000000);
+                e = JS_GetException(ctx);
+                assert(JS_IsUncatchableError(e));
+                str = JS_ToCString(ctx, e);
+                assert(str != NULL);
+                assert(strstr(str, "InternalError: interrupted"));
+                JS_FreeCString(ctx, str);
+                JS_FreeValue(ctx, e);
+                done = !loops[i].completes && nth == 3;
+            } else {
+                assert(loops[i].completes);
+                assert(nth > 3);
+                done = true;
+            }
+            JS_FreeValue(ctx, ret);
+            ret = eval(ctx, "1 + 1");
+            assert(JS_VALUE_GET_TAG(ret) == JS_TAG_INT);
+            assert(JS_VALUE_GET_INT(ret) == 2);
+            JS_FreeValue(ctx, ret);
+            JS_FreeContext(ctx);
+            JS_FreeRuntime(rt);
+        }
+    }
+}
+
+static void array_loops_poll_interrupts(void)
+{
+    static const char holes[] = "var a = []; a.length = 0xfffffffe;";
+    static const char long_strings[] =
+        "var s = 'a'.repeat(1 << 24), x = s + 'x', y = s + 'y';"
+        " var a = new Array(100000).fill(x);";
+    static const char long_bigints[] =
+        "var x = (1n << 1000000n) + 1n, y = x + 1n;"
+        " var a = new Array(100000).fill(x);";
+    static const NativeLoop loops[] = {
+        { holes, "a.join('')", false },
+        { holes, "a.toString()", false },
+        { holes, "a.reverse()", false },
+        { holes, "a.slice(0)", false },
+        { holes, "a.splice(0, 1)", false },
+        { holes, "a.shift()", false },
+        { holes, "a.unshift(1)", false },
+        { holes, "a.copyWithin(1, 0)", false },
+        { holes, "[].concat(a)", false },
+        { holes, "a.flat()", false },
+        { holes, "a.sort()", false },
+        { holes, "a.fill(0)", false },
+        { "", "Array.from({ length: 0xfffffffe })", false },
+        { long_strings, "a.includes(y)", false },
+        { long_strings, "a.indexOf(y)", false },
+        { long_strings, "a.lastIndexOf(y)", false },
+        { long_bigints, "a.indexOf(y)", false },
+        { "var s = 'a'.repeat(1 << 24); var a = new Array(3000).fill(s);",
+          "a.sort()", false },
+        { "", "Array.prototype.with.call({ length: 100000 }, 50000, 1)", true },
+        { "", "Array.prototype.toReversed.call({ length: 100000 })", true },
+        { "", "Array.prototype.toSpliced.call({ length: 100000 }, 50000, 1)",
+          true },
+        { "", "Array.prototype.toSorted.call({ length: 100000 })", true },
+        { "var a = []; a.length = 100000; a[99999] = 1;",
+          "a.splice(0, 50000)", true },
+        { "var a = []; a.length = 60000; a[0] = 1; a[100] = 2; a[59999] = 3;",
+          "a.reverse()", true },
+        { "var a = []; a.length = 50000; a[49999] = [];"
+          " a[49999].length = 50000; a[49999][49999] = 1;",
+          "a.flat()", true },
+        { "var a = [];"
+          " for (var i = 0; i < 3000; i++) a[i * 30] = 'k' + i * 7919 % 3000;",
+          "a.sort()", true },
+    };
+
+    interrupt_native_loops(loops, sizeof(loops) / sizeof(loops[0]));
+}
+
+static void string_search_polls_interrupts(void)
+{
+    static const char narrow[] =
+        "var s = 'a'.repeat(1 << 22), t = 'a'.repeat(1 << 21) + 'b';";
+    static const char wide[] =
+        "var s = 'a'.repeat(1 << 22) + '\\u1234', t = 'a'.repeat(1 << 21) + 'b';";
+    static const char pairs[] = "var s = 'ab'.repeat(30000);";
+    static const NativeLoop loops[] = {
+        { narrow, "s.indexOf(t)", false },
+        { narrow, "s.lastIndexOf(t)", false },
+        { narrow, "s.includes(t)", false },
+        { narrow, "s.split(t)", false },
+        { narrow, "s.replace(t, '')", false },
+        { narrow, "s.replaceAll(t, '')", false },
+        { wide, "s.indexOf(t)", false },
+        { wide, "s.lastIndexOf(t)", false },
+        { pairs, "s.split('b')", true },
+        { pairs, "s.split('')", true },
+        { pairs, "s.replaceAll('b', 'cc')", true },
+        { pairs, "s.replaceAll('', '-')", true },
+    };
+
+    interrupt_native_loops(loops, sizeof(loops) / sizeof(loops[0]));
+}
+
+static void typed_array_loops_poll_interrupts(void)
+{
+    static const char bytes[] = "var t = new Uint8Array(1 << 21);";
+    static const NativeLoop loops[] = {
+        { bytes, "t.join('')", false },
+        { bytes, "t.set({ length: 1 << 21 })", false },
+        { bytes, "t.set(new Uint16Array(1 << 21))", false },
+        { bytes, "new Uint16Array(t)", false },
+        { "", "new Uint8Array({ length: 1 << 21 })", false },
+        { "", "Uint8Array.from({ length: 1 << 21 })", false },
+        { "class A extends Uint8Array {"
+          " static get [Symbol.species]() { return Uint16Array; } }"
+          " var t = new A(1 << 21);", "t.slice()", false },
+        { bytes, "for (;;) t.sort()", false },
+        { bytes, "for (;;) t.toSorted()", false },
+        { bytes, "for (;;) t.reverse()", false },
+        { bytes, "for (;;) t.toReversed()", false },
+        { bytes, "for (;;) t.indexOf(1)", false },
+        { bytes, "for (;;) t.lastIndexOf(1)", false },
+        { bytes, "for (;;) t.includes(1)", false },
+        { bytes, "for (;;) t.fill(1)", false },
+        { bytes, "for (;;) t.copyWithin(1, 0)", false },
+        { bytes, "for (;;) t.set(t)", false },
+        { bytes, "for (;;) t.slice()", false },
+        { bytes, "for (;;) t.with(0, 1)", false },
+        { bytes, "for (;;) new Uint8Array(t)", false },
+    };
+
+    interrupt_native_loops(loops, sizeof(loops) / sizeof(loops[0]));
+}
+
+static void fast_array_passes_poll_interrupts(void)
+{
+    static const char values[] = "var a = new Array(1 << 17).fill(0);";
+    static const char args[] =
+        "var a = new Array(65000).fill(0); function f() {}";
+    static const NativeLoop loops[] = {
+        { values, "for (;;) a.indexOf(1)", false },
+        { values, "for (;;) a.lastIndexOf(1)", false },
+        { values, "for (;;) a.includes(1)", false },
+        { values, "for (;;) a.reverse()", false },
+        { values, "for (;;) a.push(a.shift())", false },
+        { values, "for (;;) a.slice()", false },
+        { values, "for (;;) a.with(0, 1)", false },
+        { values, "for (;;) a.toReversed()", false },
+        { values, "for (;;) a.toSpliced(0, 1)", false },
+        { values, "for (;;) [...a]", false },
+        { args, "for (;;) f.apply(null, a)", false },
+        { args, "for (;;) f(...a)", false },
+        { args, "for (;;) Reflect.apply(f, null, { length: 65000 })", false },
+    };
+
+    interrupt_native_loops(loops, sizeof(loops) / sizeof(loops[0]));
+}
+
 /* Running out of memory is uncatchable too: no catch block runs, and the
    embedder gets an InternalError object even when the error object itself
    was the allocation that failed. The limits sweep the point at which the
@@ -2675,6 +2866,1251 @@ static void parser_label_out_of_memory(void)
     assert(oom_seen);
 }
 
+typedef struct {
+    size_t size;
+    size_t reserved;
+} AllocFailureHeader;
+
+static struct {
+    bool armed;
+    long requests;
+    long fail_at;
+} alloc_failure;
+
+static bool alloc_failure_hits(void)
+{
+    return alloc_failure.armed &&
+        ++alloc_failure.requests == alloc_failure.fail_at;
+}
+
+static void *alloc_failure_malloc(void *opaque, size_t size)
+{
+    AllocFailureHeader *h;
+
+    if (alloc_failure_hits())
+        return NULL;
+    h = malloc(sizeof(*h) + size);
+    if (!h)
+        return NULL;
+    h->size = size;
+    return h + 1;
+}
+
+static void *alloc_failure_calloc(void *opaque, size_t count, size_t size)
+{
+    void *ptr = alloc_failure_malloc(opaque, count * size);
+
+    if (ptr)
+        memset(ptr, 0, count * size);
+    return ptr;
+}
+
+static void alloc_failure_free(void *opaque, void *ptr)
+{
+    if (ptr)
+        free((AllocFailureHeader *)ptr - 1);
+}
+
+static void *alloc_failure_realloc(void *opaque, void *ptr, size_t size)
+{
+    AllocFailureHeader *h = ptr ? (AllocFailureHeader *)ptr - 1 : NULL;
+
+    if ((!h || size > h->size) && alloc_failure_hits())
+        return NULL;
+    h = realloc(h, sizeof(*h) + size);
+    if (!h)
+        return NULL;
+    h->size = size;
+    return h + 1;
+}
+
+static size_t alloc_failure_usable_size(const void *ptr)
+{
+    return ptr ? ((const AllocFailureHeader *)ptr - 1)->size : 0;
+}
+
+static long compile_with_alloc_failure(const char *src, int eval_type,
+                                       long fail_at)
+{
+    static const JSMallocFunctions mf = {
+        alloc_failure_calloc,
+        alloc_failure_malloc,
+        alloc_failure_free,
+        alloc_failure_realloc,
+        alloc_failure_usable_size,
+    };
+    JSRuntime *rt = JS_NewRuntime2(&mf, NULL);
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue ret;
+    long requests;
+
+    alloc_failure.requests = 0;
+    alloc_failure.fail_at = fail_at;
+    alloc_failure.armed = true;
+    ret = JS_Eval(ctx, src, strlen(src), "<alloc>",
+                  eval_type | JS_EVAL_FLAG_COMPILE_ONLY);
+    alloc_failure.armed = false;
+    requests = alloc_failure.requests;
+    if (!fail_at)
+        assert(!JS_IsException(ret));
+    if (!JS_IsException(ret) && eval_type == JS_EVAL_TYPE_GLOBAL)
+        ret = JS_EvalFunction(ctx, ret);
+    if (JS_IsException(ret))
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, ret);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    return requests;
+}
+
+static void slice_atom_releases_parent(void)
+{
+    static const char code[] =
+        "for (var i = 0; i < 100; i++) {\n"
+        "    var p = String(i).padStart(7, '0') + 'x'.repeat(1000000);\n"
+        "    var s = p.substring(0, 500000);\n"
+        "    var o = {};\n"
+        "    o[s] = 1;\n"
+        "    Symbol(p.substring(1, 500000));\n"
+        "}\n";
+    JSRuntime *rt = new_runtime();
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue ret;
+
+    JS_SetMemoryLimit(rt, 16 << 20);
+    ret = eval(ctx, code);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static void array_length_oom(void)
+{
+    static const char setup_code[] =
+        "globalThis.kept = [];\n"
+        "globalThis.f = () => {\n"
+        "    for (let i = 0; i < 4; i++) {\n"
+        "        const C = class extends Array {};\n"
+        "        kept.push(Object.create(C.prototype), new C());\n"
+        "    }\n"
+        "};\n"
+        "f();\n";
+    JSValue global_object, func, ret;
+    JSMemoryUsage stats;
+    uint32_t headroom;
+    JSRuntime *rt;
+    JSContext *ctx;
+
+    rt = new_runtime();
+    ctx = JS_NewContext(rt);
+    global_object = JS_GetGlobalObject(ctx);
+
+    ret = eval(ctx, setup_code);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+
+    func = JS_GetPropertyStr(ctx, global_object, "f");
+    assert(JS_IsFunction(ctx, func));
+
+    for (headroom = 0; headroom < 16384; headroom += 8) {
+        JS_RunGC(rt);
+        JS_ComputeMemoryUsage(rt, &stats);
+        JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + headroom);
+        ret = JS_Call(ctx, func, JS_UNDEFINED, 0, NULL);
+        JS_SetMemoryLimit(rt, 0);
+        JS_FreeValue(ctx, ret);
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+
+    JS_FreeValue(ctx, func);
+    JS_FreeValue(ctx, global_object);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static long eval_with_alloc_failure(const char *src, long fail_at)
+{
+    static const JSMallocFunctions mf = {
+        alloc_failure_calloc,
+        alloc_failure_malloc,
+        alloc_failure_free,
+        alloc_failure_realloc,
+        alloc_failure_usable_size,
+    };
+    JSRuntime *rt = JS_NewRuntime2(&mf, NULL);
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue ret, e;
+    const char *str;
+    long requests;
+
+    alloc_failure.requests = 0;
+    alloc_failure.fail_at = fail_at;
+    alloc_failure.armed = true;
+    ret = JS_Eval(ctx, src, strlen(src), "<alloc>", JS_EVAL_TYPE_GLOBAL);
+    alloc_failure.armed = false;
+    requests = alloc_failure.requests;
+    if (JS_IsException(ret)) {
+        assert(fail_at);
+        e = JS_GetException(ctx);
+        assert(JS_IsError(e));
+        assert(JS_IsUncatchableError(e));
+        JS_FreeValue(ctx, e);
+    } else {
+        str = JS_ToCString(ctx, ret);
+        assert(str);
+        assert(!strcmp(str, "none"));
+        JS_FreeCString(ctx, str);
+    }
+    JS_FreeValue(ctx, ret);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    return requests;
+}
+
+static void atom_allocation_failure(void)
+{
+    static const char script[] =
+        "var caught = 'none';\n"
+        "try {\n"
+        "    var keep = [];\n"
+        "    for (var i = 0; i < 4000; i++) {\n"
+        "        var o = {};\n"
+        "        o['k' + i] = i;\n"
+        "        keep.push(o);\n"
+        "    }\n"
+        "} catch (e) {\n"
+        "    caught = typeof e;\n"
+        "}\n"
+        "caught;\n";
+    enum { count = 3000 };
+    char *src, *p;
+    long n, requests;
+    int i;
+
+    requests = eval_with_alloc_failure(script, 0);
+    for (n = 1; n <= requests; n++)
+        eval_with_alloc_failure(script, n);
+
+    src = malloc(count * 24 + 64);
+    assert(src);
+    p = src;
+    p += sprintf(p, "var ");
+    for (i = 0; i < count; i++)
+        p += sprintf(p, "v%d,", i);
+    p += sprintf(p, "v;\nvar a = [");
+    for (i = 0; i < count; i++)
+        p += sprintf(p, "'s%d',", i);
+    sprintf(p, "];\n'none';\n");
+    requests = eval_with_alloc_failure(src, 0);
+    for (n = 1; n <= requests; n++)
+        eval_with_alloc_failure(src, n);
+    free(src);
+}
+
+static void parser_allocation_failure(void)
+{
+    static const char script[] =
+        "var out = [];\n"
+        "function unit(a) {\n"
+        "  let b = a + 1, j = 0;\n"
+        "  { let c = a * 2; { const d = c + b; out.push(d); } }\n"
+        "  for (let i = 0; i < 2; i++) { let g = i; out.push(() => g + b); }\n"
+        "  for (const k in {x: 1}) { out.push(k); }\n"
+        "  for (const [p, q = 3] of [[1]]) { out.push(p + q); }\n"
+        "  outer: for (let x = 0; x < 2; x++) {\n"
+        "    for (let y = 0; y < 2; y++) { if (y) continue outer; out.push(x); }\n"
+        "  }\n"
+        "  switch (a) { default: out.push(9); case 0: { let s = 0; out.push(s); }\n"
+        "    break; case 1: out.push(1); }\n"
+        "  try { throw new Error('e'); } catch ({message}) { out.push(message); }\n"
+        "  finally { out.push(3); }\n"
+        "  with ({w: 7}) { out.push(w); }\n"
+        "  class Base { #p = 1; static s = 2; f = 3; get p() { return this.#p; }\n"
+        "    static { Base.t = 5; } m() { return super.toString; } }\n"
+        "  class Derived extends Base { m(...r) { return r.length + this.p; } }\n"
+        "  out.push(new Derived().m(1, 2), Base.t);\n"
+        "  const o = { a, ['k' + a]: 1, get g() { return 1; }, ...{sp: 1} };\n"
+        "  let { a: d0, ...rest } = o; [d0, j] = [j, d0];\n"
+        "  out.push(`t${a}u${b}`, /(?<y>\\d+)-(?<m>\\d+)/.exec('1-2').groups.m,\n"
+        "           o?.g?.x, a ?? b, 2 ** 3, rest.sp);\n"
+        "  { using r = { [Symbol.dispose]() { out.push('d'); } }; }\n"
+        "  out.push(eval('let ev = a + 1; ev'), 1.5, 2.5, 'str',\n"
+        "           function () { return a; }());\n"
+        "  function* gen() { yield* [1, 2]; }\n"
+        "  async function af() { await 0; for await (const v of []) {} }\n"
+        "  out.push([...gen()].length, typeof af);\n"
+        "  return out.length;\n"
+        "}\n"
+        "unit(0) + unit(1);\n";
+    static const char module[] =
+        "export const c = 1;\n"
+        "export function f(x = 1, ...r) { return x + r.length; }\n"
+        "export default class { static #p = 1; static p() { return this.#p; } }\n"
+        "const t = await 0;\n"
+        "for (const z of [t]) { let q = z; }\n"
+        "export { t as u };\n";
+    long n, requests;
+
+    requests = compile_with_alloc_failure(script, JS_EVAL_TYPE_GLOBAL, 0);
+    assert(requests > 0);
+    for (n = 1; n <= requests; n++)
+        compile_with_alloc_failure(script, JS_EVAL_TYPE_GLOBAL, n);
+    requests = compile_with_alloc_failure(module, JS_EVAL_TYPE_MODULE, 0);
+    assert(requests > 0);
+    for (n = 1; n <= requests; n++)
+        compile_with_alloc_failure(module, JS_EVAL_TYPE_MODULE, n);
+}
+
+static JSRuntime *alloc_failure_gc_rt;
+
+static void *alloc_failure_gc(void *ptr)
+{
+    if (!ptr && alloc_failure.armed && alloc_failure_gc_rt)
+        JS_SetGCThreshold(alloc_failure_gc_rt, 0);
+    return ptr;
+}
+
+static void *alloc_failure_gc_calloc(void *opaque, size_t count, size_t size)
+{
+    return alloc_failure_gc(alloc_failure_calloc(opaque, count, size));
+}
+
+static void *alloc_failure_gc_malloc(void *opaque, size_t size)
+{
+    return alloc_failure_gc(alloc_failure_malloc(opaque, size));
+}
+
+static void *alloc_failure_gc_realloc(void *opaque, void *ptr, size_t size)
+{
+    void *ret = alloc_failure_realloc(opaque, ptr, size);
+
+    return size ? alloc_failure_gc(ret) : ret;
+}
+
+static long run_with_alloc_failure(const char *src, long fail_at, bool collect)
+{
+    static const JSMallocFunctions mf = {
+        alloc_failure_gc_calloc,
+        alloc_failure_gc_malloc,
+        alloc_failure_free,
+        alloc_failure_gc_realloc,
+        alloc_failure_usable_size,
+    };
+    JSRuntime *rt = JS_NewRuntime2(&mf, NULL);
+    JSContext *ctx = JS_NewContext(rt);
+    JSContext *job_ctx;
+    JSValue ret;
+    long requests;
+    int r;
+
+    alloc_failure.requests = 0;
+    alloc_failure.fail_at = fail_at;
+    alloc_failure_gc_rt = collect ? rt : NULL;
+    alloc_failure.armed = true;
+    ret = JS_Eval(ctx, src, strlen(src), "<alloc>", JS_EVAL_TYPE_GLOBAL);
+    if (!fail_at)
+        assert(!JS_IsException(ret));
+    if (JS_IsException(ret))
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, ret);
+    while ((r = JS_ExecutePendingJob(rt, &job_ctx)) != 0) {
+        if (r < 0)
+            JS_FreeValue(job_ctx, JS_GetException(job_ctx));
+    }
+    alloc_failure.armed = false;
+    alloc_failure_gc_rt = NULL;
+    requests = alloc_failure.requests;
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    return requests;
+}
+
+static void run_alloc_failure_sweep(const char *src, bool collect)
+{
+    long n, requests;
+
+    requests = run_with_alloc_failure(src, 0, collect);
+    assert(requests > 0);
+    for (n = 1; n <= requests; n++)
+        run_with_alloc_failure(src, n, collect);
+}
+
+static void shape_resize_allocation_failure(void)
+{
+    run_alloc_failure_sweep("var o = {}; for (var i = 0; i < 100; i++) o[i] = i;",
+                            true);
+}
+
+static void out_of_memory_exception_runs_no_gc(void)
+{
+    static const char setup_code[] =
+        "var cycle = {};\n"
+        "cycle.self = cycle;\n"
+        "globalThis.probe = new WeakRef(cycle);\n"
+        "cycle = null;\n"
+        "globalThis.alive = () => probe.deref() !== undefined;\n"
+        "globalThis.registry = new FinalizationRegistry(() => {});\n"
+        "globalThis.target = {};\n"
+        "registry.register(target, 1);\n"
+        "globalThis.grow = (n) => { 'x'.repeat(n); };\n"
+        "globalThis.drop = () => { target = null; };\n"
+        "grow(1);\n";
+    static const char *const names[] = { "grow", "drop" };
+    JSValue global_object, alive, func, size, ret;
+    JSRuntime *rt;
+    JSContext *ctx;
+    int i;
+
+    rt = new_runtime();
+    JS_SetGCThreshold(rt, (size_t)-1);
+    ctx = JS_NewContext(rt);
+    ret = eval(ctx, setup_code);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+    global_object = JS_GetGlobalObject(ctx);
+    alive = JS_GetPropertyStr(ctx, global_object, "alive");
+    size = JS_NewInt32(ctx, 100000);
+    /* an unreachable cycle is still there after an allocation failed at the GC threshold */
+    for (i = 0; i < (int)countof(names); i++) {
+        func = JS_GetPropertyStr(ctx, global_object, names[i]);
+        assert(JS_IsFunction(ctx, func));
+        JS_SetGCThreshold(rt, 0);
+        JS_SetMemoryLimit(rt, 1);
+        ret = JS_Call(ctx, func, JS_UNDEFINED, 1, (JSValueConst *)&size);
+        JS_SetMemoryLimit(rt, 0);
+        JS_SetGCThreshold(rt, (size_t)-1);
+        if (i == 0)
+            assert(JS_IsException(ret));
+        if (JS_HasException(ctx))
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, ret);
+        JS_FreeValue(ctx, func);
+        ret = JS_Call(ctx, alive, JS_UNDEFINED, 0, NULL);
+        assert(JS_ToBool(ctx, ret) == 1);
+    }
+    JS_FreeValue(ctx, alive);
+    JS_FreeValue(ctx, global_object);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static struct {
+    JSContext *ctx;
+    int depth;
+    int calls;
+    bool nested;
+} finalizer_alloc;
+
+static void finalizer_alloc_finalizer(JSRuntime *rt, JSValueConst val)
+{
+    finalizer_alloc.calls++;
+    if (finalizer_alloc.depth++)
+        finalizer_alloc.nested = true;
+    else if (finalizer_alloc.ctx)
+        JS_FreeValue(finalizer_alloc.ctx, JS_NewObject(finalizer_alloc.ctx));
+    finalizer_alloc.depth--;
+}
+
+static void finalizer_allocation_runs_no_gc(void)
+{
+    JSClassDef def = (JSClassDef){
+        .class_name = "FinalizerAlloc",
+        .finalizer = finalizer_alloc_finalizer,
+    };
+    JSClassID class_id = 0;
+    JSValue obj[3];
+    JSRuntime *rt;
+    JSContext *ctx;
+    int i;
+
+    rt = new_runtime();
+    ctx = JS_NewContext(rt);
+    JS_NewClassID(rt, &class_id);
+    assert(0 == JS_NewClass(rt, class_id, &def));
+    JS_SetGCThreshold(rt, (size_t)-1);
+    for (i = 0; i < 3; i++) {
+        obj[i] = JS_NewObjectClass(ctx, class_id);
+        assert(JS_IsObject(obj[i]));
+    }
+    for (i = 1; i < 3; i++) {
+        JS_SetPropertyStr(ctx, obj[i], "self", JS_DupValue(ctx, obj[i]));
+        JS_FreeValue(ctx, obj[i]);
+    }
+    memset(&finalizer_alloc, 0, sizeof(finalizer_alloc));
+    finalizer_alloc.ctx = ctx;
+    JS_SetGCThreshold(rt, 0);
+    /* the object its finalizer allocates must not collect the two cycles from inside the free */
+    JS_FreeValue(ctx, obj[0]);
+    assert(finalizer_alloc.calls == 1 && !finalizer_alloc.nested);
+    JS_RunGC(rt);
+    assert(finalizer_alloc.calls == 3 && !finalizer_alloc.nested);
+    finalizer_alloc.ctx = NULL;
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static void finalization_registry_job_oom(void)
+{
+    static const char setup_code[] =
+        "globalThis.calls = 0;\n"
+        "globalThis.registry = new FinalizationRegistry(() => { calls++; });\n"
+        "globalThis.targets = [{}, {}];\n"
+        "registry.register(targets[0], 0);\n"
+        "registry.register(targets[1], 1);\n"
+        "globalThis.drop = (i) => { targets[i] = null; };\n";
+    JSValue global_object, func, arg, ret;
+    JSContext *ctx, *job_ctx;
+    JSRuntime *rt;
+
+    rt = new_runtime();
+    ctx = JS_NewContext(rt);
+    ret = eval(ctx, setup_code);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+    global_object = JS_GetGlobalObject(ctx);
+    func = JS_GetPropertyStr(ctx, global_object, "drop");
+    assert(JS_IsFunction(ctx, func));
+
+    /* no memory for the cleanup job of the first target: nothing is thrown or queued */
+    arg = JS_NewInt32(ctx, 0);
+    JS_SetMemoryLimit(rt, 1);
+    ret = JS_Call(ctx, func, JS_UNDEFINED, 1, (JSValueConst *)&arg);
+    JS_SetMemoryLimit(rt, 0);
+    assert(JS_IsUndefined(ret));
+    assert(!JS_HasException(ctx));
+    assert(!JS_IsJobPending(rt));
+
+    arg = JS_NewInt32(ctx, 1);
+    ret = JS_Call(ctx, func, JS_UNDEFINED, 1, (JSValueConst *)&arg);
+    assert(JS_IsUndefined(ret));
+    assert(JS_ExecutePendingJob(rt, &job_ctx) == 1);
+    assert(!JS_IsJobPending(rt));
+    ret = JS_GetPropertyStr(ctx, global_object, "calls");
+    assert(JS_VALUE_GET_TAG(ret) == JS_TAG_INT && JS_VALUE_GET_INT(ret) == 1);
+
+    JS_FreeValue(ctx, func);
+    JS_FreeValue(ctx, global_object);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static void module_value_outlives_context(void)
+{
+    static const char code[] = "export const x = 1;\n";
+    JSMemoryUsage before, after;
+    JSRuntime *rt = new_runtime();
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue mod, ret;
+
+    mod = JS_Eval(ctx, code, strlen(code), "m",
+                  JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    assert(JS_IsModule(mod));
+    ret = JS_EvalFunction(ctx, JS_DupValue(ctx, mod));
+    assert(JS_IsPromise(ret));
+    JS_FreeValue(ctx, ret);
+    JS_FreeContext(ctx);
+    JS_RunGC(rt);
+    /* the context is gone: the last reference releases the module definition */
+    JS_ComputeMemoryUsage(rt, &before);
+    JS_FreeValueRT(rt, mod);
+    JS_ComputeMemoryUsage(rt, &after);
+    assert(after.malloc_count == before.malloc_count - 1);
+    JS_FreeRuntime(rt);
+}
+
+static void module_pending_await(void)
+{
+    static const char code[] =
+        "globalThis.self = import('pending');\n"
+        "globalThis.never = new Promise(() => {});\n"
+        "await globalThis.never;\n";
+    JSRuntime *rt = new_runtime();
+    JSContext *ctx = JS_NewContext(rt);
+    JSContext *job_ctx;
+    JSValue ret;
+
+    ret = JS_Eval(ctx, code, strlen(code), "pending", JS_EVAL_TYPE_MODULE);
+    assert(JS_IsPromise(ret));
+    assert(JS_PROMISE_PENDING == JS_PromiseState(ctx, ret));
+    JS_FreeValue(ctx, ret);
+    while (JS_ExecutePendingJob(rt, &job_ctx) > 0)
+        ;
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static long live_blocks;
+
+static void *live_blocks_calloc(void *opaque, size_t count, size_t size)
+{
+    void *ptr = alloc_failure_calloc(opaque, count, size);
+
+    if (ptr)
+        live_blocks++;
+    return ptr;
+}
+
+static void *live_blocks_malloc(void *opaque, size_t size)
+{
+    void *ptr = alloc_failure_malloc(opaque, size);
+
+    if (ptr)
+        live_blocks++;
+    return ptr;
+}
+
+static void live_blocks_free(void *opaque, void *ptr)
+{
+    if (ptr)
+        live_blocks--;
+    alloc_failure_free(opaque, ptr);
+}
+
+static void *live_blocks_realloc(void *opaque, void *ptr, size_t size)
+{
+    void *ret = alloc_failure_realloc(opaque, ptr, size);
+
+    if (!ptr && ret)
+        live_blocks++;
+    return ret;
+}
+
+static const JSMallocFunctions live_blocks_mf = {
+    live_blocks_calloc,
+    live_blocks_malloc,
+    live_blocks_free,
+    live_blocks_realloc,
+    alloc_failure_usable_size,
+};
+
+static void weak_map_symbol_key_teardown(void)
+{
+    static const char *const codes[] = {
+        "var big = new Uint8Array(1 << 16);\n"
+        "var s = Symbol('key');\n"
+        "var wm = new WeakMap();\n"
+        "wm.set(s, {});\n",
+
+        "var big = new Uint8Array(1 << 16);\n"
+        "var wm = new WeakMap();\n"
+        "wm.set(Symbol.iterator, [big]);\n",
+
+        "var big = new Uint8Array(1 << 16);\n"
+        "var wm = new WeakMap();\n"
+        "(function () { var s = Symbol('own'); wm.set(s, { s, big }); })();\n",
+
+        "var big = new Uint8Array(1 << 16);\n"
+        "var s = Symbol('all');\n"
+        "var wm = new WeakMap(), ws = new WeakSet(), ref = new WeakRef(s);\n"
+        "var fr = new FinalizationRegistry(function () {});\n"
+        "wm.set(s, { ref, fr, wm, ws }); ws.add(s);\n"
+        "fr.register(s, { wm }, s); fr.register(s, ref);\n"
+        "wm.set(wm, s); wm.set(Symbol('gone'), big);\n",
+    };
+    size_t i;
+
+    /* the value of an entry keyed by a live symbol must not keep the heap after JS_FreeRuntime() */
+    for (i = 0; i < countof(codes); i++) {
+        JSRuntime *rt = JS_NewRuntime2(&live_blocks_mf, NULL);
+        JSContext *ctx = JS_NewContext(rt);
+        JSValue ret = eval(ctx, codes[i]);
+
+        assert(!JS_IsException(ret));
+        JS_FreeValue(ctx, ret);
+        JS_FreeContext(ctx);
+        JS_FreeRuntime(rt);
+        assert(live_blocks == 0);
+    }
+}
+
+static bool call_at_memory_limit(const char *setup, const char *arg,
+                                 size_t headroom)
+{
+    JSRuntime *rt = JS_NewRuntime2(&live_blocks_mf, NULL);
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue global_object, func, argv, ret;
+    JSMemoryUsage stats;
+    bool failed;
+
+    ret = eval(ctx, setup);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+    global_object = JS_GetGlobalObject(ctx);
+    func = JS_GetPropertyStr(ctx, global_object, "f");
+    assert(JS_IsFunction(ctx, func));
+    argv = JS_NewString(ctx, arg);
+    JS_RunGC(rt);
+    JS_ComputeMemoryUsage(rt, &stats);
+    JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + headroom);
+    ret = JS_Call(ctx, func, JS_UNDEFINED, 1, (JSValueConst *)&argv);
+    JS_SetMemoryLimit(rt, 0);
+    failed = JS_IsException(ret) || JS_HasException(ctx);
+    if (failed)
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, ret);
+    JS_FreeValue(ctx, argv);
+    JS_FreeValue(ctx, func);
+    JS_FreeValue(ctx, global_object);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    /* a reference leaked by the failed call keeps the realm, and with it every large block */
+    assert(live_blocks == 0);
+    return failed;
+}
+
+static void lazy_builtin_out_of_memory(void)
+{
+    static const char setup[] =
+        "function f() { Array.fromAsync; Iterator.zip; Iterator.zipKeyed; }\n";
+    size_t headroom;
+    bool loaded = false, failed = false;
+
+    for (headroom = 0; headroom < 48 * 1024; headroom += 128) {
+        if (call_at_memory_limit(setup, "", headroom))
+            failed = true;
+        else
+            loaded = true;
+    }
+    assert(failed && loaded);
+}
+
+static void set_prototype_out_of_memory(void)
+{
+    static const char setup[] =
+        "function mk() { var o = {}; for (var i = 0; i < 150; i++) o['p' + i] = i; return o; }\n"
+        "var a = mk(), b = mk(), proto = { tag: 1 };\n"
+        "function f() { Object.setPrototypeOf(a, proto); }\n";
+    size_t headroom;
+    bool done = false, failed = false;
+
+    /* a and b share their shape: a new prototype for a clones it first */
+    for (headroom = 0; headroom < 16 * 1024; headroom += 256) {
+        if (call_at_memory_limit(setup, "", headroom))
+            failed = true;
+        else
+            done = true;
+    }
+    assert(failed && done);
+}
+
+static void promise_combinator_out_of_memory(void)
+{
+    static const char setup[] =
+        "var items = [];\n"
+        "for (var i = 0; i < 64; i++) items.push(Promise.resolve(i));\n"
+        "function f(name) { Promise[name](items); }\n";
+    static const struct {
+        const char *name;
+        size_t step;
+    } cases[] = { { "allSettled", 192 }, { "any", 48 } };
+    size_t headroom, k;
+    bool done, failed;
+
+    /* allSettled can fail at every element, any only where its array of errors grows */
+    for (k = 0; k < countof(cases); k++) {
+        done = failed = false;
+        for (headroom = 0; headroom < 64 * 1024; headroom += cases[k].step) {
+            if (call_at_memory_limit(setup, cases[k].name, headroom))
+                failed = true;
+            else
+                done = true;
+        }
+        assert(failed && done);
+    }
+}
+
+static void set_property_lazy_prototype_out_of_memory(void)
+{
+    static const char setup[] =
+        "function X() {}\n"
+        "X.prototype;\n"
+        "function f() { X.prototype.toString = function () {}; }\n";
+    size_t headroom;
+    bool done = false, failed = false;
+
+    /* Object.prototype.toString is created on first use, here by the lookup of the assignment */
+    for (headroom = 0; headroom < 2048; headroom += 16) {
+        if (call_at_memory_limit(setup, "", headroom))
+            failed = true;
+        else
+            done = true;
+    }
+    assert(failed && done);
+}
+
+static void resolver_allocation_failure(void)
+{
+    static const char *const uses[] = {
+        "arguments.length", "typeof f", "this",
+        "(() => arguments.length)()", "(() => typeof f)()", "(() => this)()",
+    };
+    char src[2048];
+    size_t len;
+    long n, requests;
+    int i, j;
+
+    /* the binding the resolver adds is the 107th variable: the hash table of the variables doubles */
+    for (j = 0; j < (int)countof(uses); j++) {
+        len = snprintf(src, sizeof(src), "(function f() { var v0");
+        for (i = 1; i < 106; i++)
+            len += snprintf(src + len, sizeof(src) - len, ", v%d", i);
+        len += snprintf(src + len, sizeof(src) - len, "; return [%s", uses[j]);
+        for (i = 0; i < 106; i++)
+            len += snprintf(src + len, sizeof(src) - len, ", v%d", i);
+        snprintf(src + len, sizeof(src) - len, "]; })");
+        requests = compile_with_alloc_failure(src, JS_EVAL_TYPE_GLOBAL, 0);
+        assert(requests > 0);
+        for (n = 1; n <= requests; n++)
+            compile_with_alloc_failure(src, JS_EVAL_TYPE_GLOBAL, n);
+    }
+}
+
+static void module_function_normal_call(void)
+{
+    static const char *const bodies[] = {
+        "    {\n"
+        "        let x = 0x1234;\n"
+        "        globalThis.get = () => x;\n"
+        "        await 0;\n"
+        "    }\n",
+        "    globalThis.get = () => this === null ? 0x1234 : 0;\n",
+    };
+    char code[1024];
+    size_t i;
+
+    for (i = 0; i < countof(bodies); i++) {
+        JSRuntime *rt = JS_NewRuntime();
+        JSContext *ctx = JS_NewContext(rt);
+        JSValue ret, e, global, get, val;
+        const char *str;
+        int32_t x = 0;
+
+        snprintf(code, sizeof(code),
+                 "Error.prepareStackTrace = (e, sites) => sites;\n"
+                 "const self = new Error().stack[0].getFunction();\n"
+                 "Error.prepareStackTrace = undefined;\n"
+                 "if (typeof self !== 'function') {\n"
+                 "} else if (!globalThis.again) {\n"
+                 "    globalThis.again = true;\n"
+                 "    self.call(null);\n"
+                 "} else {\n"
+                 "%s"
+                 "}\n", bodies[i]);
+        ret = JS_Eval(ctx, code, strlen(code), "<module>", JS_EVAL_TYPE_MODULE);
+        JS_FreeValue(ctx, ret);
+        e = JS_GetException(ctx);
+        global = JS_GetGlobalObject(ctx);
+        get = JS_GetPropertyStr(ctx, global, "get");
+        /* nothing to reach when the engine does not hand the function of a module out */
+        if (!JS_IsUndefined(get)) {
+            assert(JS_IsError(e));
+            str = JS_ToCString(ctx, e);
+            assert(str != NULL);
+            assert(strstr(str, "suspending opcode") != NULL);
+            JS_FreeCString(ctx, str);
+            val = JS_Call(ctx, get, JS_UNDEFINED, 0, NULL);
+            assert(!JS_IsException(val));
+            assert(JS_ToInt32(ctx, &x, val) == 0);
+            assert(x == 0x1234);
+            JS_FreeValue(ctx, val);
+        }
+        JS_FreeValue(ctx, get);
+        JS_FreeValue(ctx, global);
+        JS_FreeValue(ctx, e);
+        JS_FreeContext(ctx);
+        JS_FreeRuntime(rt);
+    }
+}
+
+static void for_in_out_of_memory(void)
+{
+    static const char code[] =
+        "var s = 'ab'.repeat(2000);\n"
+        "function take() { var t = s; s = null; return t; }\n"
+        "function run() { for (var k in take()) break; }\n";
+    uint32_t headroom;
+    int oom_seen = 0;
+
+    /* the wrapper object of the string cannot be allocated, and releasing the string makes room again */
+    for (headroom = 0; headroom < 256; headroom += 8) {
+        JSRuntime *rt = JS_NewRuntime();
+        JSContext *ctx = JS_NewContext(rt);
+        JSMemoryUsage stats;
+        JSValue ret, global, run;
+
+        ret = eval(ctx, code);
+        assert(!JS_IsException(ret));
+        JS_FreeValue(ctx, ret);
+        global = JS_GetGlobalObject(ctx);
+        run = JS_GetPropertyStr(ctx, global, "run");
+        JS_ComputeMemoryUsage(rt, &stats);
+        JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + headroom);
+        ret = JS_Call(ctx, run, JS_UNDEFINED, 0, NULL);
+        JS_SetMemoryLimit(rt, 0);
+        if (JS_IsException(ret)) {
+            JSValue e = JS_GetException(ctx);
+            assert(JS_IsError(e));
+            JS_FreeValue(ctx, e);
+            oom_seen = 1;
+        }
+        JS_FreeValue(ctx, ret);
+        JS_FreeValue(ctx, run);
+        JS_FreeValue(ctx, global);
+        JS_FreeContext(ctx);
+        JS_FreeRuntime(rt);
+    }
+    assert(oom_seen);
+}
+
+static void bind_out_of_memory(void)
+{
+    static const char code[] =
+        "function f() {}\n"
+        "function run() { return f.bind(null, 1, 2, 3); }\n"
+        "run();\n";
+    JSRuntime *rt = new_runtime();
+    JSContext *ctx = JS_NewContext(rt);
+    JSMemoryUsage stats;
+    JSValue ret, global, run;
+    uint32_t headroom;
+    int oom_seen = 0, bound_seen = 0;
+
+    ret = eval(ctx, code);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+    global = JS_GetGlobalObject(ctx);
+    run = JS_GetPropertyStr(ctx, global, "run");
+    /* at some limit there is room for the bound function object and none for its record */
+    for (headroom = 0; headroom < 2048; headroom += 8) {
+        JS_ComputeMemoryUsage(rt, &stats);
+        JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + headroom);
+        ret = JS_Call(ctx, run, JS_UNDEFINED, 0, NULL);
+        JS_SetMemoryLimit(rt, 0);
+        if (JS_IsException(ret)) {
+            JSValue e = JS_GetException(ctx);
+            assert(JS_IsError(e));
+            JS_FreeValue(ctx, e);
+            oom_seen = 1;
+        } else {
+            assert(JS_IsFunction(ctx, ret));
+            bound_seen = 1;
+        }
+        JS_FreeValue(ctx, ret);
+    }
+    assert(oom_seen && bound_seen);
+    JS_FreeValue(ctx, run);
+    JS_FreeValue(ctx, global);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static void regexp_last_index_out_of_memory(void)
+{
+    static const char setup[] =
+        "var P = Object.create(RegExp.prototype);\n"
+        "function NT() {}\n"
+        "NT.prototype = P;\n"
+        "var keep = Object.create(P);\n"
+        "var re;\n"
+        "function construct() { re = Reflect.construct(RegExp, ['(?<n>a)', 'g'], NT); }\n"
+        "function check() { return typeof re === 'object' && !Object.getOwnPropertyDescriptor(re, 'lastIndex'); }\n"
+        "construct();\n"
+        "check();\n"
+        "re = undefined;\n";
+    JSRuntime *rt = JS_NewRuntime();
+    JSContext *ctx = JS_NewContext(rt);
+    JSMemoryUsage stats;
+    JSValue ret, global, construct, check;
+    uint32_t headroom;
+    int failed = 0, constructed = 0;
+
+    ret = eval(ctx, setup);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+    global = JS_GetGlobalObject(ctx);
+    construct = JS_GetPropertyStr(ctx, global, "construct");
+    check = JS_GetPropertyStr(ctx, global, "check");
+    /* the new object shares its empty shape with keep: defining lastIndex has to allocate */
+    for (headroom = 0; headroom < 4096 && !constructed; headroom += 8) {
+        JS_ComputeMemoryUsage(rt, &stats);
+        JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + headroom);
+        ret = JS_Call(ctx, construct, JS_UNDEFINED, 0, NULL);
+        JS_SetMemoryLimit(rt, 0);
+        if (JS_IsException(ret))
+            failed++;
+        else
+            constructed++;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, ret);
+        ret = JS_Call(ctx, check, JS_UNDEFINED, 0, NULL);
+        assert(JS_IsBool(ret) && !JS_VALUE_GET_BOOL(ret));
+    }
+    assert(failed > 0 && constructed > 0);
+    JS_FreeValue(ctx, check);
+    JS_FreeValue(ctx, construct);
+    JS_FreeValue(ctx, global);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static void regexp_allocation_failure(void)
+{
+    char src[2048], filler[400];
+    long n, requests;
+
+    /* in the first four patterns \1 or the class is the last byte its byte code buffer has room for */
+    memset(filler, 'a', sizeof(filler));
+    snprintf(src, sizeof(src),
+             "[/(.)%.218s\\1*/, /(.)%.218s[a-c]+/, /(.)%.331s.\\1{2,3}/,"
+             " /(.)%.331s.[^a-c]?/i, /(.)\\1*/, /(?<n>.)\\k<n>+/, /(.)[a-c]*/,"
+             " /.[a-c]*/y, /(?<=(.)\\1*)/, /(.)[\\q{ab|c}]*/v].length;",
+             filler, filler, filler, filler);
+    requests = compile_with_alloc_failure(src, JS_EVAL_TYPE_GLOBAL, 0);
+    assert(requests > 0);
+    for (n = 1; n <= requests; n++)
+        compile_with_alloc_failure(src, JS_EVAL_TYPE_GLOBAL, n);
+}
+
+static int count_interrupt_handler(JSContext *ctx, void *opaque)
+{
+    int *polls = (int *)opaque;
+    ++*polls;
+    return 0;
+}
+
+static void with_branch_polls_interrupts(void)
+{
+    /* the OP_with_put_var of `var x` is the only backward branch of this loop, which ends when a[j] runs out */
+    static const char setup[] =
+        "var a = [];"
+        "for (var i = 0; i < 100000; i++) a[i] = { v: i };"
+        "function f() {"
+        "    return eval('var j = 0;"
+        " try { for (;;) var x = a[j++].v; } catch (e) {} j');"
+        "}";
+    JSRuntime *rt = new_runtime();
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue ret;
+    int polls = 0;
+
+    ret = eval(ctx, setup);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+    JS_SetInterruptHandler(rt, count_interrupt_handler, &polls);
+    ret = eval(ctx, "f()");
+    JS_SetInterruptHandler(rt, NULL, NULL);
+    assert(JS_VALUE_GET_TAG(ret) == JS_TAG_INT);
+    assert(JS_VALUE_GET_INT(ret) == 100001);
+    /* 100000 iterations, the handler is called every 10000 polls */
+    assert(polls >= 5);
+    JS_FreeValue(ctx, ret);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static void normalize_out_of_memory(void)
+{
+    static const char code[] =
+        "var s = 'e'.repeat(200000), caught = 'none';"
+        " try { s.normalize('NFD'); } catch (e) { caught = typeof e; }"
+        " caught";
+    bool oom_seen = false, done_seen = false;
+    size_t limit;
+
+    /* somewhere in this range the UTF-32 copy of the string fits and the work buffer does not */
+    for (limit = 1200000; limit < 4800000; limit += 40000) {
+        JSRuntime *rt = new_runtime();
+        JSContext *ctx;
+        JSValue ret;
+
+        JS_SetMemoryLimit(rt, limit);
+        ctx = JS_NewContext(rt);
+        ret = eval(ctx, code);
+        JS_SetMemoryLimit(rt, 0);
+        if (JS_IsException(ret)) {
+            JSValue e = JS_GetException(ctx);
+
+            assert(JS_IsError(e));
+            assert(JS_IsUncatchableError(e));
+            JS_FreeValue(ctx, e);
+            oom_seen = true;
+        } else {
+            const char *str = JS_ToCString(ctx, ret);
+
+            assert(str != NULL);
+            assert(!strcmp(str, "none"));
+            JS_FreeCString(ctx, str);
+            done_seen = true;
+        }
+        JS_FreeValue(ctx, ret);
+        JS_FreeContext(ctx);
+        JS_FreeRuntime(rt);
+    }
+    assert(oom_seen && done_seen);
+}
+
+static JSValue return_exception(JSContext *ctx, JSValueConst this_val,
+                                int argc, JSValueConst *argv)
+{
+    return JS_EXCEPTION;
+}
+
+static void exception_without_value(void)
+{
+    static const char *const code[] = {
+        "try { fail(); } catch (e) { caught = typeof e; }",
+        "try { Reflect.apply(fail, null, []); } catch (e) { caught = typeof e; }",
+        "Promise.resolve().then(fail).catch(e => { caught = typeof e; });",
+        "(async () => { fail(); })().catch(e => { caught = typeof e; });",
+    };
+    JSRuntime *rt = new_runtime();
+    JSContext *ctx = JS_NewContext(rt), *job_ctx;
+    JSValue global, ret, e;
+    const char *str;
+    int i, r;
+
+    global = JS_GetGlobalObject(ctx);
+    JS_SetPropertyStr(ctx, global, "fail",
+                      JS_NewCFunction(ctx, return_exception, "fail", 0));
+    ret = eval(ctx, "var caught = 'none';");
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+    for (i = 0; i < (int)countof(code); i++) {
+        ret = eval(ctx, code[i]);
+        r = JS_IsException(ret) ? -1 : 0;
+        JS_FreeValue(ctx, ret);
+        while (r == 0 && JS_IsJobPending(rt))
+            r = JS_ExecutePendingJob(rt, &job_ctx) < 0 ? -1 : 0;
+        /* the function threw nothing: the script is stopped instead of catching the "no exception" marker */
+        assert(r < 0);
+        e = JS_GetException(ctx);
+        assert(JS_IsError(e));
+        assert(JS_IsUncatchableError(e));
+        JS_FreeValue(ctx, e);
+        while (JS_IsJobPending(rt)) {
+            if (JS_ExecutePendingJob(rt, &job_ctx) < 0)
+                JS_FreeValue(job_ctx, JS_GetException(job_ctx));
+        }
+    }
+    ret = JS_GetPropertyStr(ctx, global, "caught");
+    str = JS_ToCString(ctx, ret);
+    assert(str != NULL);
+    assert(!strcmp(str, "none"));
+    JS_FreeCString(ctx, str);
+    JS_FreeValue(ctx, ret);
+    JS_FreeValue(ctx, global);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+/* calls go() with each growing allocation failing in turn, then asks check() whether script sees the exception marker as a value */
+static void stored_exception_value(const char *setup)
+{
+    static const JSMallocFunctions mf = {
+        alloc_failure_calloc,
+        alloc_failure_malloc,
+        alloc_failure_free,
+        alloc_failure_realloc,
+        alloc_failure_usable_size,
+    };
+    JSRuntime *rt = JS_NewRuntime2(&mf, NULL);
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue global, go, check, ret;
+    long n, requests;
+
+    alloc_failure.armed = false;
+    ret = JS_Eval(ctx, setup, strlen(setup), "<setup>", JS_EVAL_TYPE_GLOBAL);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+    global = JS_GetGlobalObject(ctx);
+    go = JS_GetPropertyStr(ctx, global, "go");
+    check = JS_GetPropertyStr(ctx, global, "check");
+    assert(JS_IsFunction(ctx, go) && JS_IsFunction(ctx, check));
+    requests = 1;
+    for (n = 0; n <= requests; n++) {
+        alloc_failure.requests = 0;
+        alloc_failure.fail_at = n;
+        alloc_failure.armed = true;
+        ret = JS_Call(ctx, go, JS_UNDEFINED, 0, NULL);
+        alloc_failure.armed = false;
+        if (n == 0) {
+            assert(!JS_IsException(ret));
+            requests = alloc_failure.requests;
+        }
+        JS_FreeValue(ctx, ret);
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        ret = JS_Call(ctx, check, JS_UNDEFINED, 0, NULL);
+        assert(JS_IsBool(ret) && !JS_VALUE_GET_BOOL(ret));
+    }
+    JS_FreeValue(ctx, check);
+    JS_FreeValue(ctx, go);
+    JS_FreeValue(ctx, global);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static void own_property_value_allocation_failure(void)
+{
+    stored_exception_value(
+        "var S = new String('abc'), D = null;\n"
+        "function go() { D = null; D = Object.getOwnPropertyDescriptor(S, 1); }\n"
+        "function check() { return D !== null && typeof D.value == 'unknown'; }\n");
+    stored_exception_value(
+        "var B = new BigUint64Array([2n ** 63n]), D = null;\n"
+        "function go() { D = null; D = Reflect.getOwnPropertyDescriptor(B, 0); }\n"
+        "function check() { return D !== null && typeof D.value == 'unknown'; }\n");
+}
+
+static void function_name_allocation_failure(void)
+{
+    stored_exception_value(
+        "var F = null;\n"
+        "function go() { F = null; F = { 12: function () {} }[12]; }\n"
+        "function check() { return F !== null && typeof F.name == 'unknown'; }\n");
+    stored_exception_value(
+        "var F = null;\n"
+        "function go() { F = null; F = { 14: class {} }[14]; }\n"
+        "function check() { return F !== null && typeof F.name == 'unknown'; }\n");
+    stored_exception_value(
+        "var F = null;\n"
+        "function go() { F = null; F = { 16() {} }[16]; }\n"
+        "function check() { return F !== null && typeof F.name == 'unknown'; }\n");
+}
+
+static void exception_value_not_stored(void)
+{
+    JSRuntime *rt = new_runtime();
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue obj = JS_NewObject(ctx), arr = JS_NewArray(ctx), ret;
+    JSAtom atom = JS_NewAtom(ctx, "c");
+    JSPropertyEnum *tab;
+    uint32_t len;
+
+    /* what a caller does when it passes on a failed JS_New*() call without looking at it */
+    assert(JS_SetPropertyStr(ctx, obj, "a", JS_EXCEPTION) < 0);
+    assert(JS_DefinePropertyValueStr(ctx, obj, "b", JS_EXCEPTION,
+                                     JS_PROP_C_W_E) < 0);
+    assert(JS_SetProperty(ctx, obj, atom, JS_EXCEPTION) < 0);
+    assert(JS_DefinePropertyValue(ctx, obj, atom, JS_EXCEPTION,
+                                  JS_PROP_C_W_E) < 0);
+    assert(JS_SetPropertyUint32(ctx, arr, 0, JS_EXCEPTION) < 0);
+    assert(JS_SetPropertyInt64(ctx, arr, 0, JS_EXCEPTION) < 0);
+    assert(JS_DefinePropertyValueUint32(ctx, arr, 0, JS_EXCEPTION,
+                                        JS_PROP_C_W_E) < 0);
+    assert(JS_SetPropertyUint32(ctx, obj, 7, JS_EXCEPTION) < 0);
+    JS_FreeAtom(ctx, atom);
+    ret = JS_GetPropertyStr(ctx, arr, "length");
+    assert(JS_VALUE_GET_TAG(ret) == JS_TAG_INT && JS_VALUE_GET_INT(ret) == 0);
+    assert(JS_GetOwnPropertyNames(ctx, &tab, &len, obj, JS_GPN_STRING_MASK) == 0);
+    assert(len == 0);
+    JS_FreePropertyEnum(ctx, tab, len);
+    JS_FreeValue(ctx, arr);
+    JS_FreeValue(ctx, obj);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
 int main(void)
 {
     cfunctions();
@@ -2715,14 +4151,45 @@ int main(void)
     add_intrinsic_bigint();
     new_typed_array();
     std_eval_interrupt_handler();
+    slice_atom_releases_parent();
+    array_length_oom();
+    atom_allocation_failure();
     uncatchable_interrupt_sites();
     uncatchable_interrupt_at_memory_limit();
+    array_loops_poll_interrupts();
+    string_search_polls_interrupts();
+    typed_array_loops_poll_interrupts();
+    fast_array_passes_poll_interrupts();
     uncatchable_out_of_memory();
+    shape_resize_allocation_failure();
+    out_of_memory_exception_runs_no_gc();
+    finalizer_allocation_runs_no_gc();
+    finalization_registry_job_oom();
+    module_value_outlives_context();
+    module_pending_await();
+    weak_map_symbol_key_teardown();
+    lazy_builtin_out_of_memory();
+    set_prototype_out_of_memory();
+    promise_combinator_out_of_memory();
+    set_property_lazy_prototype_out_of_memory();
     parser_scope_out_of_memory();
     parser_label_out_of_memory();
     await_using_outside_async();
+    parser_allocation_failure();
+    resolver_allocation_failure();
+    regexp_allocation_failure();
+    with_branch_polls_interrupts();
+    normalize_out_of_memory();
+    exception_without_value();
+    own_property_value_allocation_failure();
+    function_name_allocation_failure();
+    exception_value_not_stored();
     private_symbols();
     new_context_low_memory();
+    module_function_normal_call();
+    for_in_out_of_memory();
+    bind_out_of_memory();
+    regexp_last_index_out_of_memory();
     json_stringify_oom();
     return 0;
 }

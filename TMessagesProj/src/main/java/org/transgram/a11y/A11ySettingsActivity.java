@@ -55,6 +55,8 @@ public class A11ySettingsActivity extends BaseFragment {
     private static final int ID_ANN_DOWNLOADS = 23;
     private static final int ID_NAME_CLEAN = 24;
     private static final int ID_CALL_JOINLEAVE = 25;
+    private static final int ID_VOICE_TEXT = 26;
+    private static final int ID_VOICE_PACKS = 27;
     private static final int ID_LANG = 30;       // + index in LANGS
     private static final int ID_EXPORT = 40;
     private static final int ID_IMPORT = 41;
@@ -158,6 +160,15 @@ public class A11ySettingsActivity extends BaseFragment {
                 .setChecked(TransGramA11y.prefs().getBoolean("ann_downloads", true)));
         items.add(UItem.asShadow(null));
 
+        items.add(UItem.asHeader(getString(R.string.TgVoiceTextHeader)));
+        if (VoiceText.isSupported()) {
+            items.add(UItem.asCheck(ID_VOICE_TEXT, getString(R.string.TgVoiceText)).setChecked(VoiceText.isOn()));
+            items.add(UItem.asButton(ID_VOICE_PACKS, getString(R.string.TgVoiceTextPacks)));
+            items.add(UItem.asShadow(getString(R.string.TgVoiceTextInfo)));
+        } else {
+            items.add(UItem.asShadow(getString(R.string.TgVoiceTextUnavailable)));
+        }
+
         items.add(UItem.asHeader(getString(R.string.SgLanguage)));
         String lang = uiLang();
         for (int i = 0; i < LANGS.length; i++) {
@@ -188,6 +199,11 @@ public class A11ySettingsActivity extends BaseFragment {
         } else if (id == ID_NAME_CLEAN) {
             TransGramA11y.setCleanNames(!TransGramA11y.cleanNames());
             refresh();
+        } else if (id == ID_VOICE_TEXT) {
+            VoiceText.setOn(!VoiceText.isOn());
+            refresh();
+        } else if (id == ID_VOICE_PACKS) {
+            presentFragment(new org.telegram.ui.Dictation.SpeechSettingsActivity());
         } else if (id == ID_CALL_JOINLEAVE) {
             TransGramA11y.prefs().edit().putBoolean("call_group_joinleave", !TransGramA11y.callJoinLeave()).apply();
             refresh();

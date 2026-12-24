@@ -21,6 +21,8 @@ public final class OcrEligibility {
         public boolean secret;
         /** Not sent yet: the message id is temporary, so a cached result would be filed under the wrong key. */
         public boolean sending;
+        /** Under the 18+ mask or a media spoiler the user has not opened yet. */
+        public boolean covered;
     }
 
     /** True for a document whose content BitmapFactory can decode as a still picture. */
@@ -39,10 +41,9 @@ public final class OcrEligibility {
 
     /**
      * The action is offered when the accessibility master switch and the OCR switch are both on, the device can run
-     * the engine, and the message is a picture. Media hidden by the 18+ mask still offers the action: performing it
-     * says that the picture is hidden instead of recognising it.
+     * the engine, and the message is a picture that is not covered: its text would give away what the cover hides.
      */
     public static boolean offer(boolean a11yEnabled, boolean ocrEnabled, boolean supported, Media m) {
-        return a11yEnabled && ocrEnabled && supported && isImage(m);
+        return a11yEnabled && ocrEnabled && supported && isImage(m) && !m.covered;
     }
 }

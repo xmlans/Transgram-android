@@ -166,10 +166,8 @@ impl ShapeWalker<'_> {
 
   pub(crate) fn materialize(&mut self, pj: &PendingJob, arena: &[(Contour, bool)], retained: &impl Fn(u128) -> bool) -> Result<DrawJob> {
     let slice = arena.get(pj.start..pj.end.min(arena.len())).unwrap_or(&[]);
-    self.scratch.budget.work(slice.len())?;
-    for (c, _) in slice {
-      self.scratch.budget.work(c.points.len())?;
-    }
+    let slice_points = slice.iter().fold(0usize, |n, (c, _)| n.saturating_add(c.points.len()));
+    self.scratch.budget.points(slice_points)?;
     Ok(match &pj.paint {
       PendingPaint::Solid { rule, color, opacity } => {
         let key = self.fill_key(slice, *rule);
@@ -182,7 +180,6 @@ impl ShapeWalker<'_> {
           } else {
             let mut v = Vec::with_capacity(slice.len());
             for (c, _) in slice {
-              self.scratch.budget.points(c.points.len())?;
               let copy = self.pooled_copy(c);
               v.push(self.clip_all_owned(copy)?);
             }
@@ -207,7 +204,6 @@ impl ShapeWalker<'_> {
           } else {
             let mut v = Vec::with_capacity(slice.len());
             for (c, _) in slice {
-              self.scratch.budget.points(c.points.len())?;
               let copy = self.pooled_copy(c);
               v.push(self.clip_all_owned(copy)?);
             }
@@ -347,8 +343,7 @@ impl ShapeWalker<'_> {
     }
     let scope_start = arena.len();
     let jobs_start = pending.len();
-    self.scratch.budget.work(shapes.len())?;
-    for shape in shapes {
+    for (shape_idx, shape) in shapes.iter().enumerate() {
       if pending.len() >= crate::Limits::default().max_paints_per_layer || arena.len() >= crate::Limits::default().max_shapes_per_layer {
         return Err(crate::Error::LimitExceeded(crate::Limit::RenderGeometry));
       }
@@ -433,6 +428,10 @@ impl ShapeWalker<'_> {
             return Err(crate::Error::LimitExceeded(crate::Limit::RepeaterCopies));
           }
           let copies = copies.max(0.0) as usize;
+          let has_later_non_repeater = shapes.get(shape_idx + 1..).is_some_and(|rest| rest.iter().any(|s| !matches!(s, Shape::Repeater(_))));
+          if copies <= 1 || (!has_later_non_repeater && self.is_identity_opaque_repeater(rp, pending, jobs_start)) {
+            continue;
+          }
           let base_contours = arena.len() - scope_start;
           // `apply_repeater` clones BOTH lists per copy, and they can differ
           // in length (a collapsed trim empties `points`), so charge the
@@ -446,8 +445,8 @@ impl ShapeWalker<'_> {
           // 10k-contour scope × 64 copies balloon the arena to tens of MB
           // before the next check fires.
           self.scratch.budget.points(base_contours.saturating_mul(copies).saturating_mul(8))?;
-          self.scratch.budget.work(pending.len().saturating_add(arena.len()).saturating_mul(copies))?;
-          if pending.len().saturating_mul(copies.saturating_add(1)) > crate::Limits::default().max_paints_per_layer {
+          let base_jobs = pending.len().saturating_sub(jobs_start);
+          if jobs_start.saturating_add(base_jobs.saturating_mul(copies)) > crate::Limits::default().max_paints_per_layer {
             return Err(crate::Error::LimitExceeded(crate::Limit::PaintsPerLayer));
           }
           self.apply_repeater(rp, m, arena, pending, scope_start, jobs_start);
@@ -475,7 +474,9 @@ impl ShapeWalker<'_> {
         }
         Shape::GradientFill(gf) => {
           // Gradient geometry stays in local space; pixels are
-          // pulled back through the inverse CTM at fill time.
+          // pulled back through the inverse CTM at fill time. The
+          // samplers are affine: under the perspective of a 3D layer
+          // they use its tangent at the gradient's start.
           let fill_opacity = (gf.opacity.eval(self.frame) / 100.0).clamp(0.0, 1.0);
           let paint_opacity = opacity * fill_opacity;
           if opacity_byte(paint_opacity) == 0 {
@@ -483,7 +484,7 @@ impl ShapeWalker<'_> {
           }
           let start_p = gf.start.eval(self.frame);
           let end_p = gf.end.eval(self.frame);
-          let inv = m.inverse();
+          let inv = m.tangent_at(start_p).inverse();
           let stops = gf.stops.eval(self.frame);
           let (lut, lut_id) = self.scratch.lut_for(&stops, gf.color_count, paint_opacity)?;
           let map = match gf.kind {
@@ -548,7 +549,7 @@ impl ShapeWalker<'_> {
           }
           let start_p = gs.start.eval(self.frame);
           let end_p = gs.end.eval(self.frame);
-          let inv = m.inverse();
+          let inv = m.tangent_at(start_p).inverse();
           let stops = gs.stops.eval(self.frame);
           let (lut, lut_id) = self.scratch.lut_for(&stops, gs.color_count, paint_opacity)?;
           let map = match gs.kind {
@@ -622,6 +623,39 @@ impl ShapeWalker<'_> {
     (raw, offset)
   }
 
+  /// True when a repeater places every copy on the exact same pixels at 100%
+  /// opacity and every prior paint in scope is fully opaque, making repeated
+  /// copies visually redundant.
+  fn is_identity_opaque_repeater(&self, rp: &crate::model::Repeater, pending: &[PendingJob], jobs_start: usize) -> bool {
+    let Some(scope_jobs) = pending.get(jobs_start..) else {
+      return false;
+    };
+    if scope_jobs.is_empty() {
+      return false;
+    }
+    let so = (rp.start_opacity.eval(self.frame) / 100.0).clamp(0.0, 1.0);
+    let eo = (rp.end_opacity.eval(self.frame) / 100.0).clamp(0.0, 1.0);
+    if so < 1.0 || eo < 1.0 {
+      return false;
+    }
+    let rp_pos = rp.transform.position.eval(self.frame);
+    let rp_scale = rp.transform.scale.eval(self.frame);
+    let rp_rot = rp.transform.rotation.eval(self.frame);
+    if rp_pos.x != 0.0 || rp_pos.y != 0.0 || rp_rot != 0.0 || rp_scale.x != 100.0 || rp_scale.y != 100.0 {
+      return false;
+    }
+    scope_jobs.iter().all(|pj| match &pj.paint {
+      PendingPaint::Solid { color, opacity, .. } => opacity_byte(color.a * *opacity) == 255,
+      PendingPaint::Stroke {
+        color: Some(color),
+        lut: None,
+        opacity,
+        ..
+      } => opacity_byte(color.a * *opacity) == 255,
+      PendingPaint::Gradient { .. } | PendingPaint::Stroke { .. } => false,
+    })
+  }
+
   /// Repeater: replaces this scope's geometry with transformed copies and
   /// duplicates this scope's earlier paints per copy.
   fn apply_repeater(&self, rp: &crate::model::Repeater, m: Mat2x3, arena: &mut Vec<(Contour, bool)>, pending: &mut Vec<PendingJob>, scope_start: usize, jobs_start: usize) {
@@ -642,9 +676,14 @@ impl ShapeWalker<'_> {
     let rp_scale = rp.transform.scale.eval(self.frame);
     let rp_rot = rp.transform.rotation.eval(self.frame);
     let m_inv = m.inverse();
-    let base_end = arena.len();
-    let base_len = base_end - scope_start;
-    let prior_jobs: Vec<(usize, usize, usize)> = pending.iter().enumerate().skip(jobs_start).map(|(i, pj)| (i, pj.start, pj.end)).collect();
+    // Drain the base scope instead of clearing it in place so stacked
+    // repeaters do not exponentially clone empty zombie contours and
+    // disarmed paint jobs.
+    let base_arena: Vec<(Contour, bool)> = arena.drain(scope_start..).collect();
+    let base_jobs: Vec<PendingJob> = pending.drain(jobs_start..).collect();
+    if base_arena.is_empty() && base_jobs.is_empty() {
+      return;
+    }
     for i in 0..copies {
       let mult = offset + i as f32;
       let t_local = Mat2x3::translate(rp_pos.x * mult, rp_pos.y * mult)
@@ -655,49 +694,26 @@ impl ShapeWalker<'_> {
       let t_dev = m.concat(t_local).concat(m_inv);
       let alpha = if copies > 1 { so + (eo - so) * (i as f32 / (copies - 1) as f32) } else { so };
       let block_start = arena.len();
-      for idx in scope_start..base_end {
-        let (contour, closed) = match arena.get(idx) {
-          Some((c, cl)) => (
-            Contour {
-              points: c.points.iter().map(|p| t_dev.apply(*p)).collect(),
-              anchors: c.anchors.clone(),
-              // Repeater copies carry an extra device-space
-              // conjugated transform; the flatten matrix no
-              // longer describes them (device measure).
-              inv_lin: None,
-            },
-            *cl,
-          ),
-          None => continue,
+      let shift = block_start - scope_start;
+      for (c, cl) in &base_arena {
+        let contour = Contour {
+          points: c.points.iter().map(|p| t_dev.apply(*p)).collect(),
+          anchors: c.anchors.clone(),
+          // Repeater copies carry an extra device-space
+          // conjugated transform; the flatten matrix no
+          // longer describes them (device measure).
+          inv_lin: None,
         };
-        arena.push((contour, closed));
+        arena.push((contour, *cl));
       }
-      for &(ji, js, je) in &prior_jobs {
-        if let Some(orig) = pending.get(ji) {
-          let shift = block_start - scope_start;
-          let np = clone_paint(&orig.paint, alpha);
-          pending.push(PendingJob {
-            paint: np,
-            start: js + shift,
-            end: if je == usize::MAX { usize::MAX } else { je + shift },
-          });
-        }
+      for orig in &base_jobs {
+        let np = clone_paint(&orig.paint, alpha);
+        pending.push(PendingJob {
+          paint: np,
+          start: orig.start + shift,
+          end: if orig.end == usize::MAX { usize::MAX } else { orig.end + shift },
+        });
       }
-    }
-    // Originals are replaced by the copies: blank the base geometry and
-    // disarm the original paint jobs. Drop the anchors with the points --
-    // a contour with no points carries no anchor information, and leaving
-    // the list behind hands a stacked repeater bytes to clone that no
-    // point count prices.
-    if let Some(range) = arena.get_mut(scope_start..base_end) {
-      for (c, _) in range {
-        c.points.clear();
-        c.anchors.clear();
-      }
-    }
-    let _ = base_len;
-    for pj in pending.iter_mut().skip(jobs_start).take(prior_jobs.len()) {
-      pj.end = pj.start; // empty range
     }
   }
 
@@ -725,7 +741,6 @@ impl ShapeWalker<'_> {
       return Ok(()); // full path
     }
     let points = arena.iter().skip(scope_start).fold(0usize, |n, (c, _)| n.saturating_add(c.points.len()));
-    self.scratch.budget.work(points.saturating_mul(4))?;
     self.scratch.budget.points(points.saturating_mul(2).saturating_add(arena.len().saturating_mul(4)))?;
     let s = start_pct + offset;
     let e = end_pct + offset;
@@ -754,14 +769,15 @@ impl ShapeWalker<'_> {
     let ranges: [(f32, f32); 2] = if ss <= ee { [(ss, ee), (0.0, 0.0)] } else { [(0.0, ee), (ss, 1.0)] };
     let range_count = if ss <= ee { 1 } else { 2 };
 
+    let max_shapes = crate::Limits::default().max_shapes_per_layer;
+    let base: Vec<(Contour, bool)> = arena.drain(scope_start..).collect();
+    let mut index_map: Vec<usize> = Vec::with_capacity(base.len().saturating_add(1));
+    let mut split_occurred = false;
+
     match tr.mode {
       TrimMode::Simultaneous => {
-        let mut i = scope_start;
-        while i < arena.len() {
-          let Some((contour, closed)) = arena.get(i) else {
-            break;
-          };
-          let closed = *closed;
+        for (mut contour, closed) in base {
+          index_map.push(arena.len());
           let total = polyline_length(&contour.points, closed, contour.inv_lin);
           if !total.is_finite() {
             return Err(crate::Error::LimitExceeded(crate::Limit::PathCoordinate));
@@ -769,33 +785,53 @@ impl ShapeWalker<'_> {
           if closed && range_count == 2 {
             // Closed path: the wrapped window is one continuous
             // piece across the seam; extract_by_length wraps.
-            let Some((contour, cl)) = arena.get_mut(i) else {
-              break;
-            };
             let (pts, anc) = extract_by_length(&contour.points, &contour.anchors, true, ss * total, (1.0 + ee) * total, contour.inv_lin);
             contour.points = pts;
             contour.anchors = anc;
-            *cl = false;
-            i += 1;
+            arena.push((contour, false));
             continue;
           }
-          let mut pieces: Vec<(Vec<Vec2>, Vec<bool>)> = Vec::with_capacity(range_count);
+          let mut pushed = 0usize;
           for &(lo, hi) in ranges.iter().take(range_count) {
             if hi > lo + 1e-6 {
-              let Some((contour, _)) = arena.get(i) else {
-                break;
-              };
-              let piece = extract_by_length(&contour.points, &contour.anchors, closed, lo * total, hi * total, contour.inv_lin);
-              if piece.0.len() >= 2 {
-                pieces.push(piece);
+              let (pts, anc) = extract_by_length(&contour.points, &contour.anchors, closed, lo * total, hi * total, contour.inv_lin);
+              if pts.len() >= 2 {
+                if pushed == 0 {
+                  arena.push((
+                    Contour {
+                      points: pts,
+                      anchors: anc,
+                      inv_lin: contour.inv_lin,
+                    },
+                    false,
+                  ));
+                } else {
+                  split_occurred = true;
+                  arena.push((
+                    Contour {
+                      points: pts,
+                      anchors: anc,
+                      inv_lin: None,
+                    },
+                    false,
+                  ));
+                }
+                pushed += 1;
               }
             }
           }
-          i = splice_trimmed(arena, pending, i, pieces, &self.scratch.budget)?;
+          if pushed == 0 {
+            contour.points.clear();
+            contour.anchors.clear();
+            arena.push((contour, false));
+          }
+          if arena.len() > max_shapes {
+            return Err(crate::Error::LimitExceeded(crate::Limit::RenderGeometry));
+          }
         }
       }
       TrimMode::Individual => {
-        let totals: Vec<f32> = arena.get(scope_start..).unwrap_or(&[]).iter().map(|(c, cl)| polyline_length(&c.points, *cl, c.inv_lin)).collect();
+        let totals: Vec<f32> = base.iter().map(|(c, cl)| polyline_length(&c.points, *cl, c.inv_lin)).collect();
         let grand: f32 = totals.iter().sum();
         // Lengths are non-negative: a finite sum also guarantees every
         // contour length is finite before it becomes a clamp bound.
@@ -803,34 +839,65 @@ impl ShapeWalker<'_> {
           return Err(crate::Error::LimitExceeded(crate::Limit::PathCoordinate));
         }
         if grand <= 1e-6 {
+          arena.extend(base);
           return Ok(());
         }
-        let mut i = scope_start;
         let mut acc = 0.0f32;
-        let mut ti = 0usize;
-        while i < arena.len() {
+        for (ti, (mut contour, closed)) in base.into_iter().enumerate() {
+          index_map.push(arena.len());
           let total = totals.get(ti).copied().unwrap_or(0.0);
-          let Some((_, closed)) = arena.get(i) else {
-            break;
-          };
-          let closed = *closed;
-          let mut pieces: Vec<(Vec<Vec2>, Vec<bool>)> = Vec::new();
+          let mut pushed = 0usize;
           for &(lo, hi) in ranges.iter().take(range_count) {
             let c0 = (lo * grand - acc).clamp(0.0, total);
             let c1 = (hi * grand - acc).clamp(0.0, total);
             if c1 > c0 + 1e-6 {
-              let Some((contour, _)) = arena.get(i) else {
-                break;
-              };
-              let piece = extract_by_length(&contour.points, &contour.anchors, closed, c0, c1, contour.inv_lin);
-              if piece.0.len() >= 2 {
-                pieces.push(piece);
+              let (pts, anc) = extract_by_length(&contour.points, &contour.anchors, closed, c0, c1, contour.inv_lin);
+              if pts.len() >= 2 {
+                if pushed == 0 {
+                  arena.push((
+                    Contour {
+                      points: pts,
+                      anchors: anc,
+                      inv_lin: contour.inv_lin,
+                    },
+                    false,
+                  ));
+                } else {
+                  split_occurred = true;
+                  arena.push((
+                    Contour {
+                      points: pts,
+                      anchors: anc,
+                      inv_lin: None,
+                    },
+                    false,
+                  ));
+                }
+                pushed += 1;
               }
             }
           }
+          if pushed == 0 {
+            contour.points.clear();
+            contour.anchors.clear();
+            arena.push((contour, false));
+          }
           acc += total;
-          ti += 1;
-          i = splice_trimmed(arena, pending, i, pieces, &self.scratch.budget)?;
+          if arena.len() > max_shapes {
+            return Err(crate::Error::LimitExceeded(crate::Limit::RenderGeometry));
+          }
+        }
+      }
+    }
+    index_map.push(arena.len());
+    if split_occurred {
+      let new_end = arena.len();
+      for pj in pending.iter_mut() {
+        if pj.start >= scope_start {
+          pj.start = index_map.get(pj.start - scope_start).copied().unwrap_or(new_end);
+        }
+        if pj.end != usize::MAX && pj.end >= scope_start {
+          pj.end = index_map.get(pj.end - scope_start).copied().unwrap_or(new_end);
         }
       }
     }
@@ -1039,50 +1106,6 @@ impl ShapeWalker<'_> {
 /// inside every paint range that covered the original contour; recorded
 /// job indices past the insertion point are shifted to compensate.
 /// Returns the index of the next original entry.
-fn splice_trimmed(
-  arena: &mut Vec<(Contour, bool)>,
-  pending: &mut Vec<PendingJob>,
-  idx: usize,
-  mut pieces: Vec<(Vec<Vec2>, Vec<bool>)>,
-  budget: &crate::renderer::frame::budget::Budget,
-) -> Result<usize> {
-  if pieces.len() > 1 {
-    budget.work(arena.len().saturating_add(pending.len()))?;
-  }
-  let (first, first_anchors) = if pieces.is_empty() { (Vec::new(), Vec::new()) } else { pieces.remove(0) };
-  if let Some((contour, closed)) = arena.get_mut(idx) {
-    contour.points = first;
-    contour.anchors = first_anchors;
-    *closed = false;
-  }
-  let extra = pieces.len();
-  for (k, (pts, anc)) in pieces.into_iter().enumerate() {
-    let at = (idx + 1 + k).min(arena.len());
-    arena.insert(
-      at,
-      (
-        Contour {
-          points: pts,
-          anchors: anc,
-          inv_lin: None,
-        },
-        false,
-      ),
-    );
-  }
-  if extra > 0 {
-    for pj in pending.iter_mut() {
-      if pj.start > idx {
-        pj.start += extra;
-      }
-      if pj.end != usize::MAX && pj.end > idx {
-        pj.end += extra;
-      }
-    }
-  }
-  Ok(idx + 1 + extra)
-}
-
 /// Clones a pending paint with opacity scaled (repeater copies).
 fn clone_paint(p: &PendingPaint, alpha: f32) -> PendingPaint {
   match p {
@@ -1126,6 +1149,12 @@ fn clone_paint(p: &PendingPaint, alpha: f32) -> PendingPaint {
 /// mapped axis lengths — NOT the geometric mean det.sqrt(). Equal for
 /// uniform scale; diverges exactly where non-uniform-scale strokes did.
 fn stroke_scale(m: &Mat2x3) -> f32 {
+  if !m.is_affine() {
+    // getScale() maps both points through the perspective too.
+    let o = m.apply(Vec2::ZERO);
+    let p = m.apply(Vec2::new(core::f32::consts::SQRT_2, core::f32::consts::SQRT_2));
+    return ((p.x - o.x) * (p.x - o.x) + (p.y - o.y) * (p.y - o.y)).sqrt() * 0.5;
+  }
   (((m.a + m.c) * (m.a + m.c) + (m.b + m.d) * (m.b + m.d)) * 0.5).sqrt()
 }
 
@@ -1161,4 +1190,86 @@ fn polyline_length(points: &[crate::math::Vec2], closed: bool, inv: Option<[f32;
     total += crate::geometry::seg_len_measured(b.x - a.x, b.y - a.y, inv);
   }
   total
+}
+
+#[cfg(test)]
+mod repeater_tests {
+  use super::*;
+  use crate::{CPURenderer, Composition, Limits, RenderOptions};
+
+  #[test]
+  fn identity_opaque_repeater_short_circuits_and_matches_single_draw() {
+    let base = r#"{"w":64,"h":64,"fr":60,"ip":0,"op":2,"layers":[{"ty":4,"shapes":[{"ty":"gr","it":[
+      {"ty":"rc","p":{"k":[32,32]},"s":{"k":[24,24]}},
+      {"ty":"fl","c":{"k":[1,1,1,1]},"o":{"k":100}}
+    ]}]}]}"#;
+    let repeated = r#"{"w":64,"h":64,"fr":60,"ip":0,"op":2,"layers":[{"ty":4,"shapes":[{"ty":"gr","it":[
+      {"ty":"rc","p":{"k":[32,32]},"s":{"k":[24,24]}},
+      {"ty":"fl","c":{"k":[1,1,1,1]},"o":{"k":100}},
+      {"ty":"rp","c":{"k":15},"o":{"k":0},"tr":{}},
+      {"ty":"rp","c":{"k":15},"o":{"k":0},"tr":{}},
+      {"ty":"rp","c":{"k":15},"o":{"k":0},"tr":{}}
+    ]}]}]}"#;
+    let limits = Limits {
+      max_repeater_product_per_group: 4096,
+      ..Limits::default()
+    };
+    let comp_base = Composition::parse(base.as_bytes(), &limits).unwrap();
+    let comp_rep = Composition::parse(repeated.as_bytes(), &limits).unwrap();
+
+    // Verify walk_shapes keeps 1 contour and 1 pending job instead of 3,375.
+    let mut scratch = RenderScratch::default();
+    let clip = ClipQuad::default();
+    let mut walker = ShapeWalker {
+      scratch: &mut scratch,
+      frame: 0.0,
+      clip: &clip,
+      curve_tolerance: 0.125,
+      width: 64,
+      height: 64,
+      antialias: true,
+      color_override: None,
+      unbounded: false,
+    };
+    let (arena, pending) = walker.walk_shapes(&comp_rep.layers[0].shapes, Mat2x3::IDENTITY, 1.0, 0).unwrap();
+    assert_eq!(arena.len(), 1);
+    assert_eq!(pending.len(), 1);
+
+    // Verify pixel-identical output against the unrepeated composition.
+    let mut px_base = alloc::vec![0u32; 64 * 64];
+    let mut px_rep = alloc::vec![0u32; 64 * 64];
+    CPURenderer::new(comp_base).render(0.0, &mut px_base, 64, 64, RenderOptions::default()).unwrap();
+    CPURenderer::new(comp_rep).render(0.0, &mut px_rep, 64, 64, RenderOptions::default()).unwrap();
+    assert_eq!(px_base, px_rep);
+  }
+
+  #[test]
+  fn stacked_non_identity_repeaters_drain_zombies() {
+    let json = r#"{"w":64,"h":64,"fr":60,"ip":0,"op":2,"layers":[{"ty":4,"shapes":[{"ty":"gr","it":[
+      {"ty":"rc","p":{"k":[8,8]},"s":{"k":[4,4]}},
+      {"ty":"fl","c":{"k":[1,0,0,1]},"o":{"k":100}},
+      {"ty":"rp","c":{"k":3},"o":{"k":0},"tr":{"p":{"k":[10,0]}}},
+      {"ty":"rp","c":{"k":4},"o":{"k":0},"tr":{"p":{"k":[0,10]}}}
+    ]}]}]}"#;
+    let comp = Composition::parse(json.as_bytes(), &Limits::default()).unwrap();
+    let mut scratch = RenderScratch::default();
+    let clip = ClipQuad::default();
+    let mut walker = ShapeWalker {
+      scratch: &mut scratch,
+      frame: 0.0,
+      clip: &clip,
+      curve_tolerance: 0.125,
+      width: 64,
+      height: 64,
+      antialias: true,
+      color_override: None,
+      unbounded: false,
+    };
+    let (arena, pending) = walker.walk_shapes(&comp.layers[0].shapes, Mat2x3::IDENTITY, 1.0, 0).unwrap();
+    // Exact 3 * 4 = 12 contours and 12 jobs, with zero empty zombie entries.
+    assert_eq!(arena.len(), 12);
+    assert_eq!(pending.len(), 12);
+    assert!(arena.iter().all(|(c, _)| !c.points.is_empty()));
+    assert!(pending.iter().all(|pj| pj.end > pj.start));
+  }
 }

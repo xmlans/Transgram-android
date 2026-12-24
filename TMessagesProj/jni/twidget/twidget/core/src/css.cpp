@@ -1,5 +1,7 @@
 #include "css.h"
 
+#include <litehtml/c_locale.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -243,7 +245,7 @@ std::optional<double> number(std::string_view s) {
     std::string t = trim(s);
     if (t.empty()) return std::nullopt;
     char* end = nullptr;
-    double v = std::strtod(t.c_str(), &end);
+    double v = litehtml::c_strtod(t.c_str(), &end);
     if (end != t.c_str() + t.size() || !std::isfinite(v)) return std::nullopt;
     return v;
 }
@@ -343,8 +345,9 @@ size_t skip_opaque(std::string_view css, size_t i) {
     return i;
 }
 
-std::string resolve_light_dark(std::string_view css, bool dark) {
+std::string resolve_light_dark(std::string_view css, bool dark, int nesting) {
     static constexpr std::string_view KEY = "light-dark(";
+    static constexpr int MAX_NESTING = 32;
     // A function token: outside strings, comments and URLs, and not the end of a longer name.
     auto find = [](std::string_view s, size_t from) {
         for (size_t i = from; i + KEY.size() <= s.size();) {
@@ -358,6 +361,7 @@ std::string resolve_light_dark(std::string_view css, bool dark) {
         return std::string_view::npos;
     };
     if (find(css, 0) == std::string_view::npos) return std::string(css);
+    if (nesting >= MAX_NESTING) return {};
     std::string out;
     size_t pos = 0;
     for (int guard = 0; guard < 4096; guard++) {
@@ -379,7 +383,7 @@ std::string resolve_light_dark(std::string_view css, bool dark) {
         auto parts = split_top_level(css.substr(i, close - i), ',');
         std::string chosen = parts.size() == 2 ? parts[dark ? 1 : 0] : parts.empty() ? std::string() : parts[0];
         // The chosen side may hold another light-dark().
-        out += resolve_light_dark(trim(chosen), dark);
+        out += resolve_light_dark(trim(chosen), dark, nesting + 1);
         pos = close < css.size() ? close + 1 : css.size();
     }
     out.append(css.substr(pos));
@@ -506,7 +510,7 @@ std::string format_number(double value, int digits) {
     if (!std::isfinite(value)) return "0";
     if (value == std::round(value) && std::fabs(value) < 1e9) return std::to_string((long long)value);
     char buf[64];
-    std::snprintf(buf, sizeof buf, "%.*f", digits, value);
+    litehtml::c_snprintf(buf, sizeof buf, "%.*f", digits, value);
     std::string s = buf;
     while (!s.empty() && s.back() == '0') s.pop_back();
     if (!s.empty() && s.back() == '.') s.pop_back();
@@ -544,7 +548,7 @@ Font parse_font(std::string_view font) {
         else if (t.size() == 3 && digit(t[0]) && digit(t[1]) && digit(t[2])) f.weight = std::atoi(t.c_str());
         else if (digit(t[0]) || t[0] == '.') {
             std::string size = t.substr(0, t.find('/'));
-            float v = float(std::atof(size.c_str()));
+            float v = float(litehtml::c_atof(size.c_str()));
             if (ends_with(size, "pt")) v *= 96.0f / 72.0f;
             else if (ends_with(size, "rem") || ends_with(size, "em")) v *= 16.0f;
             else if (ends_with(size, "%")) v *= 16.0f / 100.0f;
@@ -1010,22 +1014,55 @@ constexpr const char* SAFE_AREA_VARS[][2] = {
 
 } // namespace
 
-std::vector<std::pair<std::string, std::string>> content_safe_area_variables(const twidget::Json& inset) {
+namespace {
+
+constexpr const char* DEVICE_SAFE_AREA_VARS[][2] = {
+    {"top", "--tg-safe-area-inset-top"},
+    {"right", "--tg-safe-area-inset-right"},
+    {"bottom", "--tg-safe-area-inset-bottom"},
+    {"left", "--tg-safe-area-inset-left"},
+};
+
+/// One inset of a place's table (profile.json `tables.surfaces`): a finite number in 0…max (max < 0: no maximum) at
+/// two decimals, anything else 0.
+std::string inset_px(const twidget::Json& value, double max) {
+    double n = value.isNumber() ? value.asNumber() : 0;
+    if (!std::isfinite(n) || n < 0 || (max >= 0 && n > max)) n = 0;
+    return twidget::Json::number(std::round(n * 100) / 100) + "px";
+}
+
+} // namespace
+
+std::vector<std::pair<std::string, std::string>> content_safe_area_variables(const twidget::Json& inset, bool page) {
     std::vector<std::pair<std::string, std::string>> vars;
     vars.reserve(std::size(SAFE_AREA_VARS));
     for (const auto& [field, name] : SAFE_AREA_VARS) {
-        const twidget::Json& value = inset[field];
-        double max = std::string_view(field).rfind("corner", 0) == 0 ? 200 : 64;
-        double n = value.isNumber() ? value.asNumber() : 0;
-        if (!std::isfinite(n) || n < 0 || n > max) n = 0;
-        vars.emplace_back(name, twidget::Json::number(std::round(n * 100) / 100) + "px");
+        bool corner = std::string_view(field).rfind("corner", 0) == 0;
+        // A page has no corners and no upper bound on a side (a large system font, a foldable, Split View).
+        double max = page ? (corner ? 0 : -1) : corner ? 200 : 64;
+        vars.emplace_back(name, inset_px(inset[field], max));
     }
     return vars;
 }
 
+std::vector<std::pair<std::string, std::string>> safe_area_variables(const twidget::Json& inset, bool page) {
+    std::vector<std::pair<std::string, std::string>> vars;
+    vars.reserve(std::size(DEVICE_SAFE_AREA_VARS));
+    for (const auto& [field, name] : DEVICE_SAFE_AREA_VARS) vars.emplace_back(name, page ? inset_px(inset[field], -1) : std::string("0px"));
+    return vars;
+}
+
+double page_viewport_height(bool page, const twidget::Json& height) {
+    double h = height.isNumber() ? height.asNumber() : 0;
+    if (!page || !std::isfinite(h) || h <= 0 || h > PAGE_MAX_HEIGHT) return 0;
+    return std::round(h * 100) / 100;
+}
+
 bool is_theme_variable(std::string_view name) {
-    if (name == "--tg-color-scheme") return true;
+    if (name == "--tg-color-scheme" || name == VIEWPORT_HEIGHT_VARIABLE) return true;
     for (const auto& [field, var] : SAFE_AREA_VARS)
+        if (name == var) return true;
+    for (const auto& [field, var] : DEVICE_SAFE_AREA_VARS)
         if (name == var) return true;
     for (const auto& [field, var] : BUTTON_VARS)
         if (name == var) return true;

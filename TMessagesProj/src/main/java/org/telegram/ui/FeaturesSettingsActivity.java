@@ -17,6 +17,8 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
+import org.transgram.simple.SimpleMode;
+import org.transgram.simple.SimpleParts;
 
 import java.util.ArrayList;
 
@@ -29,6 +31,8 @@ public class FeaturesSettingsActivity extends BaseFragment {
     private static final int ID_MENU_DETAILS = 5;
     private static final int ID_MENU_REPEAT = 6;
     private static final int ID_CLEAN_LINKS = 7;
+    private static final int ID_SIMPLE_ALL = 8;
+    private static final int ID_SIMPLE_PART = 20; // + SimpleParts.Part ordinal
 
     private UniversalRecyclerView listView;
 
@@ -58,6 +62,13 @@ public class FeaturesSettingsActivity extends BaseFragment {
         items.add(UItem.asCheck(ID_NSFW, getString(R.string.TransGramNsfwProtection)).setChecked(SharedConfig.nsfwProtection));
         items.add(UItem.asShadow(getString(R.string.TransGramNsfwProtectionInfo)));
 
+        items.add(UItem.asHeader(getString(R.string.TgSimpleHeader)));
+        items.add(UItem.asCheck(ID_SIMPLE_ALL, getString(R.string.TgSimpleAll)).setChecked(SimpleMode.hidesAll()));
+        for (SimpleParts.Part p : SimpleParts.Part.values()) {
+            items.add(UItem.asCheck(ID_SIMPLE_PART + p.ordinal(), partName(p)).setChecked(SimpleMode.hides(p)));
+        }
+        items.add(UItem.asShadow(getString(R.string.TgSimpleInfo)));
+
         items.add(UItem.asHeader(getString(R.string.TgInfoHeader)));
         items.add(UItem.asCheck(ID_PROFILE_ID_DC, getString(R.string.TgProfileIdDc)).setChecked(SharedConfig.tgProfileIdDc));
         items.add(UItem.asShadow(getString(R.string.TgProfileIdDcInfo)));
@@ -76,8 +87,26 @@ public class FeaturesSettingsActivity extends BaseFragment {
         items.add(UItem.asShadow(getString(R.string.TransGramSettingsInfo)));
     }
 
+    private static String partName(SimpleParts.Part p) {
+        switch (p) {
+            case NEWS: return getString(R.string.TgSimpleNews);
+            case WALLET: return getString(R.string.TgSimpleWallet);
+            case GIFTS: return getString(R.string.TgSimpleGifts);
+            default: return getString(R.string.TgSimpleStories);
+        }
+    }
+
     private void onClick(UItem item, View view, int position, float x, float y) {
+        final int part = item.id - ID_SIMPLE_PART;
+        if (part >= 0 && part < SimpleParts.Part.values().length) {
+            SimpleMode.toggle(SimpleParts.Part.values()[part]);
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            return;
+        }
         switch (item.id) {
+            case ID_SIMPLE_ALL:
+                SimpleMode.toggleAll();
+                break;
             case ID_BILINGUAL:
                 SharedConfig.toggleBilingualTranslation();
                 break;

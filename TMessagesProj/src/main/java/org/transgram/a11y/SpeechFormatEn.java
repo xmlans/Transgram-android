@@ -48,6 +48,7 @@ public class SpeechFormatEn implements SpeechFormat {
             case YOU: return "You";
             case PHOTO: return "Photo";
             case OCR_TEXT: return "Text in image";
+            case SPOILER: return "hidden spoiler";
             case VIDEO: return "Video";
             case VOICE: return "Voice message";
             case ROUND_VIDEO: return "Video message";

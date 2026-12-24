@@ -50,6 +50,7 @@ public class SpeechFormatZh implements SpeechFormat {
             case YOU: return "你";
             case PHOTO: return "照片";
             case OCR_TEXT: return "图中文字";
+            case SPOILER: return "剧透内容";
             case VIDEO: return "视频";
             case VOICE: return "语音";
             case ROUND_VIDEO: return "圆形视频";

@@ -51,16 +51,18 @@ public final class MessageSpeechAdapter {
         if ((in.kind == SpeechInput.Kind.VOICE || in.kind == SpeechInput.Kind.ROUND_VIDEO)
                 && m.isVoiceTranscriptionOpen() && !TextUtils.isEmpty(m.messageOwner.voiceTranscription)) {
             in.body = m.messageOwner.voiceTranscription;
-        } else if (!TextUtils.isEmpty(m.caption)) in.body = m.caption;
-        else if (in.kind == SpeechInput.Kind.TEXT) in.body = m.messageText;
+        } else if (in.kind == SpeechInput.Kind.VOICE && VoiceText.textOf(m) != null) {
+            in.body = VoiceText.textOf(m); // recognised earlier, folded away on screen
+        } else if (!TextUtils.isEmpty(m.caption)) in.body = SpoilerGuard.mask(m, m.caption);
+        else if (in.kind == SpeechInput.Kind.TEXT) in.body = SpoilerGuard.mask(m, m.messageText);
         // TransGram: cached OCR text of a photo / image file, when "read text in images with the message" is on
-        if (in.kind == SpeechInput.Kind.PHOTO || in.kind == SpeechInput.Kind.FILE) {
+        if ((in.kind == SpeechInput.Kind.PHOTO || in.kind == SpeechInput.Kind.FILE) && !SpoilerGuard.coversMedia(m)) {
             in.ocrText = org.transgram.ocr.OcrUi.textForSpeech(m);
         }
         if (m.isForwarded()) in.forwardFrom = m.getForwardedName();
         if (m.replyMessageObject != null) {
             in.replyToName = TransGramA11y.spokenName(senderNameOf(m.replyMessageObject));
-            CharSequence t = m.replyMessageObject.messageText;
+            CharSequence t = SpoilerGuard.mask(m.replyMessageObject, m.replyMessageObject.messageText);
             in.replyToText = t == null ? null : t.toString();
         }
         if (in.own) {

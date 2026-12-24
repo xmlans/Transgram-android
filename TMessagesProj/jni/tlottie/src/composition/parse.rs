@@ -58,7 +58,7 @@ pub(crate) fn with_limits_check<T>(enabled: bool, f: impl FnOnce() -> T) -> T {
 }
 
 /// Maximum nesting of `gr` shape groups (separate from raw JSON depth).
-pub(crate) const MAX_GROUP_DEPTH: usize = 32;
+pub(crate) const MAX_GROUP_DEPTH: usize = 65;
 
 // ---------------------------------------------------------------------------
 // Object / array walking helpers
@@ -179,7 +179,11 @@ fn for_each_element<'a>(c: &mut Cursor<'a>, mut f: impl FnMut(&mut Cursor<'a>) -
 // ---------------------------------------------------------------------------
 
 fn parse_f32(c: &mut Cursor<'_>) -> Result<f32> {
-  Ok(c.parse_f64()? as f32)
+  let value = c.parse_f64()? as f32;
+  if limits_check() && !value.is_finite() {
+    return Err(json_err(c, JsonErrorKind::BadNumber));
+  }
+  Ok(value)
 }
 
 /// Number, or array whose first element is a number (`[12.5]`), as scalars
@@ -206,6 +210,10 @@ fn parse_scalar(c: &mut Cursor<'_>) -> Result<f32> {
 
 /// `[x, y, ...]` (extra components ignored).
 fn parse_vec2(c: &mut Cursor<'_>) -> Result<Vec2> {
+  parse_vec2_with_empty(c, false)
+}
+
+fn parse_vec2_with_empty(c: &mut Cursor<'_>, allow_empty: bool) -> Result<Vec2> {
   let mut got: [Option<f32>; 2] = [None, None];
   let mut i = 0usize;
   for_each_element(c, |c| {
@@ -222,6 +230,7 @@ fn parse_vec2(c: &mut Cursor<'_>) -> Result<Vec2> {
   match got {
     [Some(x), Some(y)] => Ok(Vec2::new(x, y)),
     [Some(x), None] => Ok(Vec2::new(x, x)),
+    [None, None] if allow_empty => Ok(Vec2::ZERO),
     _ => Err(invalid(c, "expected [x, y]")),
   }
 }
@@ -282,15 +291,14 @@ fn parse_bool(c: &mut Cursor<'_>) -> Result<bool> {
   }
 }
 
-/// Path contour object `{c, v, i, o}`. Also accepts the array-wrapped form
-/// `[{...}]` used in keyframe `s` fields.
-fn parse_vec2_list(c: &mut Cursor<'_>, limits: &Limits) -> Result<Vec<Vec2>> {
+// rlottie treats empty tangent entries as zero-length handles (corners).
+fn parse_vec2_list(c: &mut Cursor<'_>, limits: &Limits, allow_empty: bool) -> Result<Vec<Vec2>> {
   let mut out = Vec::new();
   for_each_element(c, |c| {
     if limits_check() && out.len() >= limits.max_path_points {
       return Err(Error::LimitExceeded(Limit::PathPoints));
     }
-    let point = parse_vec2(c)?;
+    let point = parse_vec2_with_empty(c, allow_empty)?;
     if limits_check() && (point.x.abs() > limits.max_path_coordinate_abs || point.y.abs() > limits.max_path_coordinate_abs) {
       return Err(Error::LimitExceeded(Limit::PathCoordinate));
     }
@@ -301,6 +309,7 @@ fn parse_vec2_list(c: &mut Cursor<'_>, limits: &Limits) -> Result<Vec<Vec2>> {
   Ok(out)
 }
 
+/// Path contour object, optionally array-wrapped for keyframe values.
 fn parse_path_value(c: &mut Cursor<'_>, limits: &Limits) -> Result<PathData> {
   c.skip_ws();
   if c.peek() == Some(b'[') {
@@ -319,12 +328,11 @@ fn parse_path_value(c: &mut Cursor<'_>, limits: &Limits) -> Result<PathData> {
 }
 
 fn parse_path_object(c: &mut Cursor<'_>, limits: &Limits) -> Result<PathData> {
-  c.work(core::mem::size_of::<PathData>())?;
   let mut data = PathData::default();
   parse_object_once!(c, |c, key| {
-    b"v" => { data.vertices = parse_vec2_list(c, limits)?; },
-    b"i" => { data.in_tangents = parse_vec2_list(c, limits)?; },
-    b"o" => { data.out_tangents = parse_vec2_list(c, limits)?; },
+    b"v" => { data.vertices = parse_vec2_list(c, limits, false)?; },
+    b"i" => { data.in_tangents = parse_vec2_list(c, limits, true)?; },
+    b"o" => { data.out_tangents = parse_vec2_list(c, limits, true)?; },
     b"c" => { data.closed = parse_bool(c)?; },
     _ => { c.skip_value()?; },
   })?;
@@ -454,7 +462,6 @@ fn timeline_is_constant<T: PartialEq>(first: &Keyframe<T>, rest: &[Keyframe<T>])
 }
 
 fn parse_one_keyframe<T: Lerp, F: Fn(&mut Cursor<'_>) -> Result<T> + Copy>(c: &mut Cursor<'_>, parse_val: F) -> Result<RawKeyframe<T>> {
-  c.work(core::mem::size_of::<RawKeyframe<T>>())?;
   let mut t = 0.0f32;
   let mut value: Option<T> = None;
   let mut end: Option<T> = None;
@@ -516,6 +523,11 @@ fn parse_transform(c: &mut Cursor<'_>, limits: &Limits) -> Result<Transform> {
     b"p" => { tf.position = parse_position(c, limits)?; },
     b"s" => { tf.scale = parse_property(c, limits, parse_vec2)?; },
     b"r" => { tf.rotation = parse_property(c, limits, parse_scalar)?; },
+    // A 3D layer (`ddd`) has `rx`, `ry`, `rz` and `or` instead of `r`.
+    // Like rlottie, `rz` is its Z rotation and `or` is not applied.
+    b"rx" => { tf.rotation_3d_mut().x = parse_property(c, limits, parse_scalar)?; },
+    b"ry" => { tf.rotation_3d_mut().y = parse_property(c, limits, parse_scalar)?; },
+    b"rz" => { tf.rotation = parse_property(c, limits, parse_scalar)?; },
     b"o" => { tf.opacity = parse_property(c, limits, parse_scalar)?; },
     b"sk" => { tf.skew = parse_property(c, limits, parse_scalar)?; },
     b"sa" => { tf.skew_axis = parse_property(c, limits, parse_scalar)?; },
@@ -591,6 +603,7 @@ struct ShapeCounts {
   focal_radial_gradients: usize,
   round_corners: usize,
   trims: usize,
+  repeater_copies: usize,
 }
 
 /// Per-group state lives on a heap stack, so accepted group depth does not
@@ -604,6 +617,8 @@ struct ShapeList {
   dashed_source_len: f32,
   dashed_piece_estimate: usize,
   repeater_product: usize,
+  child_repeater_product: usize,
+  max_repeater_product: usize,
   source_items: usize,
   first: bool,
 }
@@ -619,6 +634,8 @@ impl Default for ShapeList {
       dashed_source_len: 0.0,
       dashed_piece_estimate: 0,
       repeater_product: 1,
+      child_repeater_product: 1,
+      max_repeater_product: 1,
       source_items: 0,
       first: true,
     }
@@ -656,8 +673,13 @@ impl ShapeList {
       }
     }
     if let Some(copies) = repeater_copies(&s) {
+      let prev = self.child_repeater_product.saturating_mul(self.repeater_product);
       self.repeater_product = self.repeater_product.saturating_mul(copies.max(1));
-      if limits_check() && self.repeater_product > limits.max_repeater_product_per_group {
+      let effective = self.child_repeater_product.saturating_mul(self.repeater_product);
+      self.max_repeater_product = self.max_repeater_product.max(effective);
+      let added = if prev <= 1 { effective } else { effective.saturating_sub(prev) };
+      count.repeater_copies = count.repeater_copies.saturating_add(added);
+      if limits_check() && (self.max_repeater_product > limits.max_repeater_product_per_group || count.repeater_copies > limits.max_repeater_product_per_group) {
         return Err(Error::LimitExceeded(Limit::RepeaterProductPerGroup));
       }
     }
@@ -726,6 +748,7 @@ fn parse_shape_list(c: &mut Cursor<'_>, limits: &Limits, depth: usize, count: &m
       let Some((cursor, parent)) = parents.pop() else {
         return Ok((list.shapes, list.transform));
       };
+      let child_repeater_product = list.max_repeater_product;
       let group = Shape::Group(c.alloc_box(Group {
         transform: list.transform.unwrap_or_else(Transform::identity),
         shapes: list.shapes,
@@ -753,6 +776,14 @@ fn parse_shape_list(c: &mut Cursor<'_>, limits: &Limits, depth: usize, count: &m
         }
       }
       list = parent;
+      if child_repeater_product > 1 {
+        list.child_repeater_product = if list.child_repeater_product <= 1 {
+          child_repeater_product
+        } else {
+          list.child_repeater_product.saturating_add(child_repeater_product)
+        };
+      }
+      list.max_repeater_product = list.max_repeater_product.max(child_repeater_product);
       list.push(group, c, limits, count)?;
       continue;
     }
@@ -1024,7 +1055,6 @@ fn path_span_metrics(shape: &Shape) -> (f32, f32) {
 }
 
 fn parse_shape_item(c: &mut Cursor<'_>, limits: &Limits) -> Result<ParsedItem> {
-  c.work(core::mem::size_of::<Shape>())?;
   let mut ty: Option<[u8; 2]> = None;
   let mut hidden = false;
   let mut it_pos: Option<usize> = None;
@@ -1040,6 +1070,7 @@ fn parse_shape_item(c: &mut Cursor<'_>, limits: &Limits) -> Result<ParsedItem> {
   let mut e_pos: Option<usize> = None;
   let mut g_pos: Option<usize> = None;
   let mut d_pos: Option<usize> = None;
+  let mut direction_after_type = false;
   let mut pt_pos: Option<usize> = None;
   let mut ir_pos: Option<usize> = None;
   let mut or_pos: Option<usize> = None;
@@ -1141,6 +1172,7 @@ fn parse_shape_item(c: &mut Cursor<'_>, limits: &Limits) -> Result<ParsedItem> {
       c.skip_value()?;
     }
     b"d" => {
+      direction_after_type = ty.is_some();
       d_pos = Some(c.pos());
       c.skip_value()?;
     }
@@ -1208,10 +1240,10 @@ fn parse_shape_item(c: &mut Cursor<'_>, limits: &Limits) -> Result<ParsedItem> {
       None => Ok(Property::Static(default)),
     }
   };
-  // Path direction on primitives: `d` == 3 reverses the winding. rlottie
-  // supports this too, but accidentally ignores `d` if it appears before
-  // `ty`; honor the authored field order-independently.
-  let direction_reversed = |c: &Cursor<'_>, pos: Option<usize>| -> bool { pos.is_some_and(|p| parse_f32(&mut c.fork_at(p)).unwrap_or(1.0) == 3.0) };
+  // Match rlottie_2019's primitive direction dispatch: it only reads `d`
+  // after `ty`. Some Telegram patterns rely on the resulting winding to
+  // cut holes in a non-zero fill. Dash arrays keep their independent d_pos.
+  let direction_reversed = |c: &Cursor<'_>, pos: Option<usize>| -> bool { direction_after_type && pos.is_some_and(|p| parse_f32(&mut c.fork_at(p)).unwrap_or(1.0) == 3.0) };
 
   match &ty {
     b"gr" => Ok(it_pos.map_or(ParsedItem::Ignored, |pos| ParsedItem::Group { pos, inline: inline_group })),
@@ -1536,8 +1568,8 @@ fn parse_layer(
   total_masks: &mut usize,
   total_painted_shape_layers: &mut usize,
   total_solid_layers: &mut usize,
+  total_repeater_copies: &mut usize,
 ) -> Result<Layer> {
-  c.work(core::mem::size_of::<Layer>())?;
   let mut ty = 255u8;
   let mut index = 0i32;
   let mut parent: Option<i32> = None;
@@ -1564,7 +1596,7 @@ fn parse_layer(
   let mut auto_orient = false;
   // A layer with no `nm` behaves like the empty name, so an (empty) prefix
   // matching "" already decides the override before the object is walked.
-  let mut color_override = match_layer_color(c, b"", replacements)?;
+  let mut color_override = match_layer_color(b"", replacements);
 
   parse_object_once!(c, |c, key| {
       b"ty" => {
@@ -1572,7 +1604,7 @@ fn parse_layer(
       }
       b"nm" => {
         let raw = c.read_string_bytes()?;
-        color_override = match_layer_color(c, raw, replacements)?;
+        color_override = match_layer_color(raw, replacements);
       }
       b"ind" => {
         index = parse_f32(c)? as i32;
@@ -1655,6 +1687,10 @@ fn parse_layer(
           let mut count = ShapeCounts::default();
           let (list, _) = parse_shape_list(c, limits, 0, &mut count)?;
           paint_count = count.paints;
+          *total_repeater_copies = total_repeater_copies.saturating_add(count.repeater_copies);
+          if limits_check() && *total_repeater_copies > limits.max_repeater_product_per_group {
+            return Err(Error::LimitExceeded(Limit::RepeaterProductPerGroup));
+          }
           parsed_shapes = Some(list);
           shapes_pos = None;
         } else {
@@ -1678,6 +1714,10 @@ fn parse_layer(
       let mut count = ShapeCounts::default();
       let (list, _) = parse_shape_list(&mut c.fork_at(pos), limits, 0, &mut count)?;
       paint_count = count.paints;
+      *total_repeater_copies = total_repeater_copies.saturating_add(count.repeater_copies);
+      if limits_check() && *total_repeater_copies > limits.max_repeater_product_per_group {
+        return Err(Error::LimitExceeded(Limit::RepeaterProductPerGroup));
+      }
       shapes = list;
     }
   }
@@ -1729,6 +1769,7 @@ fn parse_layer(
     transform,
     shapes,
     ref_id,
+    asset_index: None,
     precomp_size,
     masks,
     matte,
@@ -1744,14 +1785,13 @@ fn parse_layer(
 /// Byte-wise `starts_with` is equivalent to the previous `String::from_utf8_lossy`
 /// comparison for every prefix that is itself valid UTF-8 and contains no
 /// U+FFFD, and avoids allocating a `String` per layer.
-fn match_layer_color(c: &Cursor<'_>, raw: &[u8], replacements: &[LayerColorReplacement]) -> Result<Option<Color>> {
+fn match_layer_color(raw: &[u8], replacements: &[LayerColorReplacement]) -> Option<Color> {
   for replacement in replacements {
-    c.work(raw.len().min(replacement.layer_name_prefix.len()).saturating_add(1))?;
     if raw.starts_with(replacement.layer_name_prefix.as_bytes()) {
-      return Ok(Some(argb_color(replacement.color)));
+      return Some(argb_color(replacement.color));
     }
   }
-  Ok(None)
+  None
 }
 
 fn argb_color(argb: u32) -> Color {
@@ -1873,7 +1913,6 @@ fn apply_source_colors(c: &Cursor<'_>, layers: &mut [Layer], assets: &mut [Asset
   if replacements.is_empty() {
     return Ok(());
   }
-  c.work(replacements.len())?;
   let mut lookup = crate::compat::HashMap::new();
   for replacement in replacements {
     insert_color(c, &mut lookup, replacement.source_color & 0x00ff_ffff, replacement.target_color)?;
@@ -1915,7 +1954,6 @@ fn apply_fitz_layers(layers: &mut [Layer], entries: &crate::compat::HashMap<u32,
 }
 
 fn apply_fitz(c: &Cursor<'_>, layers: &mut [Layer], assets: &mut [Asset], entries: &[FitzEntry], index: usize) -> Result<()> {
-  c.work(entries.len())?;
   let mut lookup = crate::compat::HashMap::new();
   for entry in entries {
     insert_color(c, &mut lookup, entry.original, entry.replacements.get(index).copied().unwrap_or(0))?;
@@ -1999,6 +2037,25 @@ pub(crate) fn expanded_gradient_paints(comp: &Composition) -> Result<(usize, usi
   Ok((cost.focal_radial_gradients, cost.gradient_strokes))
 }
 
+// Keep authored IDs for validation, but never scan or hash them during a
+// frame. Resolve missing IDs too, and preserve the old first-match behavior
+// for duplicate asset IDs. Indices remain valid when Composition is cloned.
+fn resolve_asset_references(layers: &mut [Layer], assets: &mut [Asset]) {
+  let mut by_id = crate::compat::HashMap::new();
+  for (index, asset) in assets.iter().enumerate() {
+    by_id.entry(asset.id.as_str()).or_insert(index);
+  }
+  let indices: Vec<Option<usize>> = layers
+    .iter()
+    .chain(assets.iter().flat_map(|asset| &asset.layers))
+    .map(|layer| layer.ref_id.as_deref().and_then(|id| by_id.get(id).copied()))
+    .collect();
+  drop(by_id);
+  for (layer, index) in layers.iter_mut().chain(assets.iter_mut().flat_map(|asset| &mut asset.layers)).zip(indices) {
+    layer.asset_index = index;
+  }
+}
+
 fn validate_precomp_expansion(layers: &[Layer], assets: &[Asset], limits: &Limits) -> Result<()> {
   let mut asset_by_id = crate::compat::HashMap::new();
   for (index, asset) in assets.iter().enumerate() {
@@ -2068,7 +2125,7 @@ fn validate_layer_parent_chains(layers: &[Layer], limits: &Limits) -> Result<()>
 
   let mut total_depth = 0usize;
   for slot in 0..layers.len() {
-    total_depth = total_depth.saturating_add(parent_chain_depth(slot, layers, &lookup, &mut depths, &mut visiting, limits)?);
+    total_depth = total_depth.saturating_add(parent_chain_depth(slot, layers, &lookup, &mut depths, &mut visiting, limits, 0)?);
     if limits_check() && total_depth > limits.max_parent_chain_total_depth {
       return Err(Error::LimitExceeded(Limit::ParentChainTotalDepth));
     }
@@ -2104,17 +2161,28 @@ impl<'a> ParentLookup<'a> {
   }
 }
 
-fn parent_chain_depth(slot: usize, layers: &[Layer], lookup: &ParentLookup<'_>, depths: &mut [Option<usize>], visiting: &mut [bool], limits: &Limits) -> Result<usize> {
+fn parent_chain_depth(
+  slot: usize,
+  layers: &[Layer],
+  lookup: &ParentLookup<'_>,
+  depths: &mut [Option<usize>],
+  visiting: &mut [bool],
+  limits: &Limits,
+  current_depth: usize,
+) -> Result<usize> {
   if let Some(depth) = depths[slot] {
+    if current_depth.saturating_add(depth) > limits.max_parent_chain_depth {
+      return Err(Error::LimitExceeded(Limit::ParentChainDepth));
+    }
     return Ok(depth);
   }
-  if visiting[slot] {
+  if visiting[slot] || current_depth > limits.max_parent_chain_depth {
     return Err(Error::LimitExceeded(Limit::ParentChainDepth));
   }
 
   visiting[slot] = true;
   let depth = match layers[slot].parent.and_then(|parent| lookup.first_layer_with_index(parent)) {
-    Some(parent) => parent_chain_depth(parent, layers, lookup, depths, visiting, limits)?.saturating_add(1),
+    Some(parent) => parent_chain_depth(parent, layers, lookup, depths, visiting, limits, current_depth.saturating_add(1))?.saturating_add(1),
     None => 0,
   };
   visiting[slot] = false;
@@ -2134,6 +2202,7 @@ fn parse_layer_list(
   total_masks: &mut usize,
   total_painted_shape_layers: &mut usize,
   total_solid_layers: &mut usize,
+  total_repeater_copies: &mut usize,
 ) -> Result<Vec<Layer>> {
   let mut layers = Vec::new();
   for_each_element(c, |c| {
@@ -2143,7 +2212,7 @@ fn parse_layer_list(
       return Err(Error::LimitExceeded(Limit::Layers));
     }
     c.reserve(&mut layers, 1)?;
-    layers.push(parse_layer(c, limits, replacements, total_masks, total_painted_shape_layers, total_solid_layers)?);
+    layers.push(parse_layer(c, limits, replacements, total_masks, total_painted_shape_layers, total_solid_layers, total_repeater_copies)?);
     Ok(())
   })?;
   validate_layer_parent_chains(&layers, limits)?;
@@ -2266,8 +2335,8 @@ fn parse_asset(
   total_masks: &mut usize,
   total_painted_shape_layers: &mut usize,
   total_solid_layers: &mut usize,
+  total_repeater_copies: &mut usize,
 ) -> Result<Option<Asset>> {
-  c.work(core::mem::size_of::<Asset>())?;
   let mut id = String::new();
   let mut layers = Vec::new();
   let mut has_layers = false;
@@ -2278,7 +2347,7 @@ fn parse_asset(
       }
       b"layers" => {
         has_layers = true;
-        layers = parse_layer_list(c, limits, replacements, total_layers, total_masks, total_painted_shape_layers, total_solid_layers)?;
+        layers = parse_layer_list(c, limits, replacements, total_layers, total_masks, total_painted_shape_layers, total_solid_layers, total_repeater_copies)?;
       }
       _ => { c.skip_value()? },
   })?;
@@ -2310,6 +2379,7 @@ pub(crate) fn parse_composition(bytes: &[u8], limits: &Limits, options: &ParseOp
   let mut total_masks = 0usize;
   let mut total_painted_shape_layers = 0usize;
   let mut total_solid_layers = 0usize;
+  let mut total_repeater_copies = 0usize;
   let mut fitz_entries = Vec::new();
 
   parse_object_once!(&mut c, |c, key| {
@@ -2319,14 +2389,14 @@ pub(crate) fn parse_composition(bytes: &[u8], limits: &Limits, options: &ParseOp
       b"ip" => { in_point = Some(c.parse_f64()?); },
       b"op" => { out_point = Some(c.parse_f64()?); },
       b"layers" => {
-        layers = parse_layer_list(c, limits, &options.layer_color_replacements, &mut total_layers, &mut total_masks, &mut total_painted_shape_layers, &mut total_solid_layers)?;
+        layers = parse_layer_list(c, limits, &options.layer_color_replacements, &mut total_layers, &mut total_masks, &mut total_painted_shape_layers, &mut total_solid_layers, &mut total_repeater_copies)?;
       }
       b"assets" => {
         for_each_element(c, |c| {
           if limits_check() && assets.len() >= limits.max_assets {
             return Err(Error::LimitExceeded(Limit::Assets));
           }
-          if let Some(asset) = parse_asset(c, limits, &options.layer_color_replacements, &mut total_layers, &mut total_masks, &mut total_painted_shape_layers, &mut total_solid_layers)? {
+          if let Some(asset) = parse_asset(c, limits, &options.layer_color_replacements, &mut total_layers, &mut total_masks, &mut total_painted_shape_layers, &mut total_solid_layers, &mut total_repeater_copies)? {
             c.reserve(&mut assets, 1)?;
             assets.push(asset);
           }
@@ -2365,9 +2435,10 @@ pub(crate) fn parse_composition(bytes: &[u8], limits: &Limits, options: &ParseOp
   if !(f64::EPSILON..=1000.0).contains(&frame_rate) {
     return Err(missing("frame rate out of range"));
   }
-  if !out_point.is_finite() || !in_point.is_finite() || out_point <= in_point {
+  if !out_point.is_finite() || !in_point.is_finite() || !(out_point as f32).is_finite() || !(in_point as f32).is_finite() || out_point <= in_point {
     return Err(missing("out point must be greater than in point"));
   }
+  resolve_asset_references(&mut layers, &mut assets);
   validate_precomp_expansion(&layers, &assets, limits)?;
 
   // Static detection piggybacks on parsing: every deferred cursor shares the

@@ -356,6 +356,7 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                     final String sgSender = cell.isChat && cell.currentUser != null && !cell.currentMessageObject.isOut() ? UserObject.getUserName(cell.currentUser) : null;
                     final SpannableStringBuilder sgText = org.transgram.a11y.MessageSpeechAdapter.build(cell.currentMessageObject, sgSender, sgSender != null ? cell.getAdminAccessibilityText() : null);
                     if (sgText != null) sb = sgText; // null: keep upstream text
+                    else if (!cell.currentMessageObject.isSpoilersRevealed) sb = new SpannableStringBuilder(org.transgram.a11y.SpoilerGuard.maskSpans(sb)); // rich messages
                 }
                 CharacterStyle[] links = sb.getSpans(0, sb.length(), ClickableSpan.class);
 
@@ -430,6 +431,13 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                     if (cell.currentMessageObject.type == MessageObject.TYPE_PHONE_CALL) {
                         actionLabel = getString("CallAgain", R.string.CallAgain);
                     }
+            }
+            if (cell.tgHidesSpoilers()) { // TransGram: "double tap to show the spoiler", or a separate action on media
+                if (cell.tgClickRevealsSpoilers(icon)) {
+                    actionLabel = getString(R.string.SgRevealSpoiler);
+                } else {
+                    info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.sg_reveal_spoiler, getString(R.string.SgRevealSpoiler)));
+                }
             }
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, actionLabel));
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, getString("AccActionEnterSelectionMode", R.string.AccActionEnterSelectionMode)));
@@ -581,7 +589,9 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                 if (block == null) {
                     return null;
                 }
-                info.setText(block.getAccessibilityElementText(localElement[0]));
+                final CharSequence elementText = block.getAccessibilityElementText(localElement[0]);
+                info.setText(org.transgram.a11y.TransGramA11y.isEnabled() && !cell.currentMessageObject.isSpoilersRevealed
+                        ? org.transgram.a11y.SpoilerGuard.maskSpans(elementText) : elementText); // TransGram
                 block.getAccessibilityElementBounds(localElement[0], rect);
                 rect.offset(cell.textX, cell.textY);
                 info.setBoundsInParent(rect);
@@ -619,8 +629,9 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                 }
                 int[] linkPos = cell.getRealSpanStartAndEnd(buffer, link);
                 String content = buffer.subSequence(linkPos[0], linkPos[1]).toString();
-                info.setText(content);
-                if (org.transgram.a11y.TransGramA11y.isEnabled()) { // TransGram: link type and real site
+                final boolean covered = TgBubbleA11y.isCovered(cell, buffer, linkPos[0], linkPos[1]); // TransGram: link under a spoiler
+                info.setText(covered ? TgBubbleA11y.coveredText() : content);
+                if (org.transgram.a11y.TransGramA11y.isEnabled() && !covered) { // TransGram: link type and real site
                     info.setContentDescription(TgBubbleA11y.linkText(link, content));
                 }
                 for (MessageObject.TextLayoutBlock block : cell.captionLayout.textLayoutBlocks) {
@@ -661,8 +672,9 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                 }
                 int[] linkPos = cell.getRealSpanStartAndEnd(buffer, link);
                 String content = buffer.subSequence(linkPos[0], linkPos[1]).toString();
-                info.setText(content);
-                if (org.transgram.a11y.TransGramA11y.isEnabled()) { // TransGram: link type and real site
+                final boolean covered = TgBubbleA11y.isCovered(cell, buffer, linkPos[0], linkPos[1]); // TransGram: link under a spoiler
+                info.setText(covered ? TgBubbleA11y.coveredText() : content);
+                if (org.transgram.a11y.TransGramA11y.isEnabled() && !covered) { // TransGram: link type and real site
                     info.setContentDescription(TgBubbleA11y.linkText(link, content));
                 }
                 for (MessageObject.TextLayoutBlock block : cell.currentMessageObject.textLayoutBlocks) {
@@ -789,7 +801,7 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                 final boolean sgOcr = cell.currentMessageObject != null && !cell.currentMessageObject.isHiddenSensitive()
                         && org.transgram.ocr.OcrUi.canOcr(cell.currentMessageObject);
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,
-                        getString(sgOcr ? R.string.SgActOcr : R.string.SgImageOpen)));
+                        getString(sgOcr ? R.string.SgActOcr : !cell.currentMessageObject.isHiddenSensitive() && org.transgram.a11y.SpoilerGuard.coversMedia(cell.currentMessageObject) ? R.string.SgRevealSpoiler : R.string.SgImageOpen)));
                 if (sgOcr) {
                     info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.sg_act_open_image, getString(R.string.SgImageOpen)));
                 }
@@ -894,7 +906,8 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                     sb.append(", ");
                 }
                 if (cell.replyTextLayout != null) {
-                    sb.append(cell.replyTextLayout.getText());
+                    final boolean covered = org.transgram.a11y.TransGramA11y.isEnabled() && !cell.replySpoilers.isEmpty(); // TransGram
+                    sb.append(covered ? org.transgram.a11y.SpoilerGuard.maskSpans(cell.replyTextLayout.getText()) : cell.replyTextLayout.getText());
                 }
                 info.setContentDescription(sb.toString());
                 info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -981,7 +994,10 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
             if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) {
                 cell.tgSetVirtualFocus(virtualViewId); // TransGram: the low-vision outline follows the element
                 cell.sendAccessibilityEventForVirtualView(virtualViewId, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
+                // TransGram: still on this message. Last, because the event above first clears the element focused before
+                org.transgram.a11y.VoiceText.onFocus(cell, cell.currentMessageObject);
             } else if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) {
+                org.transgram.a11y.VoiceText.onFocusLost(cell); // TransGram
                 cell.tgClearVirtualFocus(virtualViewId); // TransGram
             } else if (action == R.id.sg_act_copy_link && virtualViewId >= LINK_IDS_START && virtualViewId < PROFILE) { // TransGram
                 boolean caption = virtualViewId >= LINK_CAPTION_IDS_START;
@@ -1010,12 +1026,18 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                     }
                 } else if (virtualViewId >= LINK_CAPTION_IDS_START) {
                     ClickableSpan link = getLinkById(virtualViewId, true);
+                    if (TgBubbleA11y.isCovered(cell, link, true)) { // TransGram
+                        return cell.tgRevealSpoilers();
+                    }
                     if (link != null) {
                         cell.delegate.didPressUrl(cell, link, false);
                         cell.sendAccessibilityEventForVirtualView(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED);
                     }
                 } else if (virtualViewId >= LINK_IDS_START) {
                     ClickableSpan link = getLinkById(virtualViewId, false);
+                    if (TgBubbleA11y.isCovered(cell, link, false)) { // TransGram
+                        return cell.tgRevealSpoilers();
+                    }
                     if (link != null) {
                         cell.delegate.didPressUrl(cell, link, false);
                         cell.sendAccessibilityEventForVirtualView(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED);
@@ -1125,6 +1147,9 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                 }
             } else if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK) {
                 ClickableSpan link = getLinkById(virtualViewId, virtualViewId >= LINK_CAPTION_IDS_START);
+                if (TgBubbleA11y.isCovered(cell, link, virtualViewId >= LINK_CAPTION_IDS_START)) { // TransGram
+                    return cell.tgRevealSpoilers();
+                }
                 if (link != null && cell.delegate != null) {
                     cell.delegate.didPressUrl(cell, link, true);
                     cell.sendAccessibilityEventForVirtualView(virtualViewId, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED);

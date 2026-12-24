@@ -15,7 +15,7 @@
     "hero.lead": "A gentle, easy-to-use Telegram client that works great with screen readers",
     "hero.download": "Download for Android",
     "hero.source": "View source code",
-    "hero.meta": "Version 13.2.2 · Android 6.0 or later · arm64 only",
+    "hero.meta": "Version 13.4.6 · Android 6.0 or later · arm64 only",
     "hero.phoneLabel": "Illustration of a TransGram chat: a Japanese message with its English translation below",
     "chat.status": "online",
     "chat.msg1": "Stargazing tonight?",

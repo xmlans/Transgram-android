@@ -3,27 +3,257 @@
 What a host that upgrades from 862eec8 sees, per platform. "Opt-in" items change
 nothing until the host lists them; "default" items apply to every host.
 
-## Unreleased: QuickJS `await using` outside async functions (2026-11-10)
+## Unreleased: threads started ahead (2026-11-24)
 
-A QuickJS security fix: the fork pin moves one commit to `ca3594d` on top of the v0.6.3 engine. Reported
-against Telegram Android 13.2.1 as native code execution from a widget's script.
+- `twidget::JSThread::reserve(n)` starts `n` parked threads, and a `JSThread` made later takes one of them instead of
+  starting its own; it goes back to the reserve when that `JSThread` stops. `reserved()` is how many wait. For a
+  process that refuses to start threads once its sandbox is on (Telegram Android's engine process, its seccomp
+  filter): every thread its sessions use is started before. Without `reserve` nothing changes. A `JSThread` made
+  when none waits starts its own thread as before, and throws `std::system_error` if that fails.
+
+## Unreleased: id lookups, unchanged writes and the validator's depth walk (2026-11-23)
+
+Costs that a widget paid on every frame, found on a widget that redraws its texts while a slider
+moves (Telegram Android, a Redmi Note 11: the script used up the CPU quota at a third of the display's rate).
+
+- `document.getElementById` keeps what it found. linkedom walks every node of the document and reads each
+  element's `id` for each call, so a lookup cost the whole document: in one of 170 nodes, 15 lookups took nine
+  times what 15 text writes did. What the lookups found is dropped, all of it, as soon as an element is inserted or
+  removed or an `id` is written (`domHooks.idsMoved`, called by the wrappers that see those, an Attr's `value` and
+  the methods that take an Attr node among them): an element given the id earlier in the tree is then the one
+  found, and no node of a subtree that left the document is held.
+- The sync of an element reads its attributes from linkedom's own chain of nodes instead of `attributes`, which
+  builds a list and a proxy over it for every call: most of what the sync of an element with nothing new cost.
+  What is synced, and when, is unchanged: an element written to is dirty and is synced, with whatever else was
+  written on it.
+- The in-place path of `textContent` (a string over the element's own text node) was never taken: the dirty
+  tracking asked the element for `firstElementChild`, which reads the text child through the exposure tracking and
+  marked it as handed to script, so every write replaced the node. It now reads the children past the tracking.
+  The text the node already has is not written again.
+- `className` set to the class the element already has (one token, many or none) changes nothing and is not passed
+  on, as one token already was; the token list must hold the same, so a class written past it (an Attr's `value`)
+  is still taken from a `className` written after.
+- The validator measures the document's nesting depth again only after a batch that inserted a node: the depth
+  grows by an insert alone, and the walk of the whole tree after every batch was most of what a small batch (a
+  frame of an animation, one text) cost it.
+
+An earlier form of this change (`bd1a606`, `efa0076`) kept an element out of the sync after such a text or class
+write. A style, or an attribute written through a kept Attr node, set on the same element in the same task was then
+never sent; it also answered a stale element for an id given through an Attr's `value`. Both are covered by
+`tests/unit/id-lookup.test.ts` now.
+
+Measured in the desktop core (QuickJS, an M-series Mac, CPU time of a task in a 170-node document): 15 lookups each
+followed by a write of the same text 787 µs → 65 µs, of a new text 888 µs → 135 µs with the validator's part of its
+batch 112 µs → 45 µs; eight writes of the same class 385 µs → 45 µs; five `style.transform` writes 247 µs → 47 µs
+and 95 µs → 32 µs. `tests/unit/id-lookup.test.ts` and the nesting cases of `strict-limits.test.ts`; the bundles are
+rebuilt (`sandbox-bundle` and `validator-bundle` with their `.qbc`).
+
+## Unreleased: the Nova engine in the C++ core (opt-in, 2026-11-15)
+
+`QuickJSBackend::Nova` in `packages/desktop`: the widget's code and the validator's run on Nova (the nova-safe fork,
+a JavaScript engine in Rust whose engine crates forbid `unsafe`) instead of QuickJS, behind the same
+`QuickJSContext`. Opt-in per host (`WidgetHostOptions.engine`, `.validatorEngine`) or per process
+(`WIDGET_SANDBOX_ENGINE=nova`), and only in a build that links the library (`-DTW_NOVA=ON -DTW_NOVA_DIR=…`, or a
+client's own `TW_NOVA_ENGINE`); elsewhere such a host stops with `Engine fault`. QuickJS stays the default and
+nothing changes for a host that does not ask. The Swift package has had it since `macos/nova-engine`; the Kotlin
+glue and the web do not. What differs from QuickJS is listed in `packages/desktop/README.md`, "The Nova engine".
+64-bit targets only: nova_vm does not compile for 32-bit ones.
+
+## Unreleased: QuickJS `fbc91d8`, the Desktop engine fixes (2026-11-15)
+
+A QuickJS security update: the fork pin moves from `b526a81` to `fbc91d8`, the tip of the fork's
+`tdesktop-fixes` branch (Telegram Desktop's engine, 49 commits; `b526a81` is its ancestor, so this is a fast
+forward). Reported against Telegram Android 13.2.2 and widget-sandbox `1cde006` as memory corruption reachable
+from a widget's script, without a tap or a host call.
+
+- The bug: `OP_ret` (the return from a `finally` block) took its return address from the value stack without
+  checking that it was the one its `OP_gosub` pushed, so a script could resume its function inside the bytes of
+  an instruction's operand, for example a 32-bit constant. The opcodes found there run unchecked:
+  `get_loc`/`put_loc` with an index past the frame's locals read and write 16-byte slots outside it, and
+  `OP_call`'s cleanup and `get_var_ref` then work on what was written. `new super()`, which the parser accepted,
+  was one way to get the stack into that state. Below the sandbox, on every platform that compiles the fork.
+- The fix (all in the fork, Telegram Desktop's since `c8af6d2`): `OP_ret` checks that it returns to the address
+  its `OP_gosub` pushed (`08a83c9`), the parser refuses `new super()` (`db22ea7`), a function has at most 65536
+  scopes (`b163d1c`), direct eval with an empty argument scope stays in bounds (`d86b4b8`), the closure variable
+  limit is checked everywhere (`e9a41e4`), and about forty smaller memory-safety and interrupt fixes found by the
+  Desktop review (use-after-free, NULL dereferences on allocation failure, reference count overflows, interrupt
+  polling in long builtin loops). Each comes with a test in the fork's `tests/`.
+- The bundles, the `.qbc` files and the bytecode format are unchanged (no opcode, atom or `BC_VERSION` change).
+  The wasm dist is not rebuilt here.
+- Not part of it: the earlier report about 65536 captured variables in mapped arguments (Android 13.2.2's
+  `ca3594d`) was already fixed by `8f0d3b6`, which `b526a81` contains.
+
+## Unreleased: the bot's profile page
+
+The framework side of the bot's profile page (`docs/sdk-v1.md` §2.17, §2.19, §5.15; `docs/decisions.md`, "The bot's
+profile page"; a clarification of profile 1, `P1-profile`). The same widget, one HTML with the payload of a message, is
+shown full screen on a bot's profile page, before and after Start. The server's call that sets a bot's profile widget,
+the whitelist and the clients' screens are not part of it. It is an
+addition to SDK v1, like the widget's state, the safe area and the wallet, so `VERSION.json`'s `sdk` stays 1. A
+client that shows widgets only in messages passes nothing new and keeps v0.6.5's layout and behaviour.
+
+- **Where the widget is.** `context.surface` (`'message'` by default, or `'profile'`) on every host, and
+  `TelegramWidget.surface` in the shim. The geometry of each place is a fixed table, `tables.surfaces` in
+  `profile.json` (`PROFILE_SURFACES`): a bubble is 50–600 px tall, a page at least the viewport and at most the page
+  ceiling of 4000 px (provisional), with no width cap. Every host reports a page's height in those bounds and ignores
+  the resize anchor there (the shim checks the call and drops it, and the native engines drop it too). The counted caps
+  are unchanged.
+- **The device's edges, a second safe-area layer.** `--tg-safe-area-inset-top|right|bottom|left` on the root,
+  `TelegramWidget.safeAreaInset` and the event `safeAreaChanged`, `safeArea` at creation and `setSafeArea` on every
+  host. Always 0 in a bubble. The content layer (`contentSafeArea`) is the client's chrome inside them: the time's band
+  in a bubble as before, the native header and the Start button on a page, with no corners there. On a page every side
+  of both layers is the client's value as it is, any finite number ≥ 0 with no upper bound (a large system font, a
+  foldable, Split View), and only NaN, an infinite, a negative or a non-number is 0. A bubble keeps v0.4.0's ranges.
+- **`env(safe-area-inset-*)` is the sum.** The validator (`css-sanitizer.ts`, also the Swift `NativeValidator`'s
+  oracle) rewrites it to `calc(var(--tg-safe-area-inset-…, 0px) + var(--tg-content-safe-area-inset-…[, fallback]))`. A
+  unitless `0` fallback becomes `0px`. In a bubble the first term is 0, so widgets draw as before.
+- **The UA layer** pads the body by the sum on all four sides (before: the band at the bottom).
+- **`--tg-viewport-height`** on a page: its whole area edge to edge, from the host's `viewportHeight` (0 < h ≤ 4000).
+  Not set in a bubble.
+- **Before and after Start, with no new SDK member.** The client passes the server's flags for the page as they are:
+  none before Start (no requests, and so no viewer and no wallet), requests on a tap and in the background after it.
+  A page is in no chat: every host gives the widget no `chatType` there, whatever the client passes, as in a copy and
+  a preview, and the shim drops one too. `WIDGET_MESSAGE_KINDS` gains `profile-prestart` and `profile` for the tooling.
+  `sdk-policy.ts`, its three twins and the fixture are unchanged. Storage is the client's, keyed by (account, bot) on
+  a page.
+- **Hosts.** Web `WidgetHostOptions.context.surface`, `safeArea`, `viewportHeight`, `setSafeArea`,
+  `setViewportHeight`, `safeArea`, `surface`. Swift `WidgetContext.surface` (`WidgetSurface`),
+  `WidgetHost.Options.safeArea` (`WidgetSafeArea`), `viewportHeight`, `setSafeArea(_:)`, `setViewportHeight(_:)`. Kotlin
+  `WidgetContext.surface`, `WidgetHost.Options.safeArea`, `viewportHeight`, `setSafeArea`, `setViewportHeight`. C++
+  `WidgetContext::surface`, `WidgetHostOptions::safeArea`, `viewportHeight`, `WidgetHost::setSafeArea`,
+  `setViewportHeight`. New messages: the renderer's `surface` and `deviceSafeArea`, the shim's `deviceSafeArea`
+  dispatch, the boot fields `surface` and `deviceSafeArea` (`docs/protocol.md`).
+- **Tooling.** The Node harness's `--surface profile`, `--viewport-height` and `--safe-area` by name with both layers
+  (`device-top=47,top=56,…`), and `--message profile-prestart|profile`. The dev app's
+  `?surface=profile` (the **place** select): a phone frame with the status bar, the native header, the Start button and
+  the home indicator over the page, the reference page's numbers (`REFERENCE_PROFILE`: 390 × 844, device 47 / 34,
+  chrome 56 / 64), and the phase from the Bot panel's message kind. Reference mode draws the page with the same numbers.
+- **Conformance.** `auto/46-profile-safe-area` (both layers, the env() sum, the UA padding), `auto/47-profile-page-height`
+  (`--tg-viewport-height`, a hero of the viewport's height, the resize anchor ignored) and `auto/48-profile-before-start`
+  (no chatType, viewer, request or wallet). A profile case says `"surface": "profile"` in its header with a profile
+  message kind. Its height gate is the page's (4000 px at 390 px wide), and the test bot cannot post it.
+- **Not done here.** The stress kit at screen size (a page's paint and layout cost) was skipped: the page has the
+  counted caps of a message, so the kit's ladders apply as they are. Telegram's clients have not built the screen.
+
+## v0.6.5 — release notes (2026-11-12)
+
+Default, every host. A validator cap on how deeply a widget's elements may nest, with the deep-document fix that lets a
+legal widget reach the limits instead of the glue's stack. Protocol, profile and SDK are unchanged (1/1/1): this is a
+validator limit, not a profile feature. A client updates by rebuilding the JS bundles (the sandbox, renderer and
+validator bundles change); the engine and its pin (`b526a817`) do not change.
+
+### The nesting-depth cap: 1024 levels
+
+The web renders a widget through a shadow root in the host chat page, with no per-widget iframe (release plan D2), so the
+widget has no renderer process of its own. Chromium kills a page's renderer process at about 1,650–1,700 nested elements
+(a plain page, no widget code), which is under the 2000-node cap, and with no iframe to contain it the whole chat page
+goes down, not one frame — the iframe-less shadow model raises the stakes rather than lowering them. The validator now
+stops a widget whose elements nest more than 1024 deep, with the fatal `limit` diagnostic ("Nesting depth limit exceeded:
+N (max 1024)"), before any renderer lays the tree out, so one cap shields every client's renderer at once (the native
+clients each render with their own renderer, with their own thresholds — this is a bonus, not the reason). 1024 is well
+below Chromium's crash point and about 79× the deepest widget in the corpora (13 nested). The cap is counted after each
+batch over the tree reachable from the document root, like the node cap; a detached subtree in limbo does not count.
+`compat` keeps no cap. This is a renderer concern, separate from the deep-document glue fix below (the native
+QuickJS-glue stack).
+
+- Enforced in `validator.ts` (`MAX_NESTING_DEPTH`, next to `MAX_DOCUMENT_NODES`), mirrored in the Swift
+  `NativeValidator`; the other native hosts run the same validator bundle. Tests: `strict-limits.test.ts` (1024 passes,
+  1025 stops, measured as the batch ends, a detached subtree excluded), the Swift `NativeValidator` differential test,
+  and `corpus/attacks/deep-nesting.html` (1,100 nested, stopped before any renderer, 0 canary on iframe and shadow).
+
+### Deep documents reach the limits, not the glue's stack
+
+A widget whose elements were nested about 1,000 deep (the web worker) or 1,900 (the Node sandbox) died at boot with
+`sandbox glue error: Maximum call stack size exceeded`, before any renderer or validator limit.
+
+- The cause: the shim's mirror created a new subtree by recursion (`capture.ts` `createNode`), one QuickJS call per
+  level on the glue's native stack. The full walk, a subtree's removal and its moved-node check, the parser's tree
+  building (`dom.ts` `build`: markup and `innerHTML`) and the boot's script scan recursed the same way. All are loops
+  now, in the same order (the ops do not change). The renderer core's tree walks (forgetting a removed subtree, the
+  heavy-box count, the stopped frame) are loops too.
+- A deep widget now meets a limit, not a stack overflow: past 1024 nested elements the nesting-depth cap above (a linear
+  chain reaches it before the node cap), a wide document past 2000 nodes the node cap. `paint-filter-depth` (600 nested)
+  stops with "Paint limit exceeded" as before, within the depth cap.
+- Tests: `deep-dom.test.ts` (1,000 levels built by script, in markup and through `innerHTML`, moved and removed; 1,100
+  stop at the nesting-depth limit) with QuickJS held to 128 KB of stack, where the old recursions stopped near 350
+  levels; `renderer-paint.test.ts` walks 1,500 nested filters straight to the renderer core. The Node harness takes
+  `maxStackBytes`.
+
+### Two `paint-*` attacks past the engine's limit
+
+What a native client draws when the engine's paint limit is passed, from a compromised engine. Both files are
+stopped by the heavy-box limit (16) before such a list is made; they keep that stop tested at sizes where the
+Android client broke when it got the list anyway (crafted lists, Telegram's hostile-client check).
+
+- `paint-filter-depth`: filters nested 600 deep. On Android each filter is a RenderNode inside the one around it,
+  and hwui prepares nested nodes by recursion: 2,000 overflowed the RenderThread's stack (SIGSEGV in
+  `RenderNode::prepareTreeImpl`, the app's process). The client now draws at most 16 nested filters.
+- `paint-backdrop-replay`: 300 backdrop-filter boxes over 600 boxes. Each backdrop replays the list before it into
+  a node of its own, n × m commands: 10,000 after 10,000 fills took 2.6 GB and the low-memory killer took the app.
+  The client now applies at most 8 backdrops a frame.
+
+## v0.6.4 — release notes (2026-11-10)
+
+A QuickJS security release. The fork pin moves to fork master `b526a817`, which reconciles the v0.6.3 engine
+with five memory-safety fixes from the fork's `tdesktop-fixes` branch and the `await using` parser refusal
+(`ca3594d`), the last already on main as an unreleased submodule bump. A client updates by bumping the
+submodule and rebuilding the engine for its platform, with no glue change. The web ships a rebuilt
+`packages/quickjs-wasm/dist`, the one platform whose prebuilt engine changes. The JS bundles and `.qbc`
+change only to carry the new version stamp, since `qjsc` compiles the same bytecode from bundles that use
+none of the constructs these fixes touch.
+
+Five use-after-free and out-of-bounds fixes, each reachable from plain widget JS below the sandbox and each
+with an engine regression test that aborts under ASan on the v0.6.3 engine and passes after the fix:
+
+- `FinalizationRegistry.prototype.unregister()` freed each removed entry in place. When that entry's held
+  value was the last reference to the target of a later registration, finalizing it freed the later entry
+  under the running walk, a use-after-free (`finalizationregistry-unregister-held-target.js`).
+- `Map.prototype.clear()` cached the next record before deleting the current one. When the deleted value was
+  a map iterator holding a zombie record, the iterator's finalizer freed that cached record and the clear
+  walk then read and deleted freed memory, a use-after-free shared with `Set.prototype.clear()`
+  (`map-clear-iterator-value-uaf.js`).
+- `reset_weak_ref()` cleared a `WeakRef`'s target in its first pass but detached the `WeakRef` object only in
+  the second. When a `WeakMap` value or `FinalizationRegistry` held value was the last reference to a
+  `WeakRef` for the same target, freeing it ran the finalizer with an undefined target while the record was
+  still in the walked list, an abort in `get_first_weak_ref()` (`weakref-weakmap-value-same-target.js`).
+- A direct `eval` combines the caller's arguments, locals and inherited closure variables into one array
+  whose count went into a 16-bit field with no range check. A combined count above `JS_MAX_LOCAL_VARS`
+  (65535) wrapped the field, so `js_closure2()` under-allocated the var-ref slots while the eval bytecode
+  kept indexing the full environment, a heap-buffer-overflow read in `JS_CallInternal`
+  (`direct-eval-closure-var-overflow.js`). `add_closure_variables()` now rejects an oversized environment
+  with a `SyntaxError`.
+- A mapped `arguments` object captures every parameter into the per-frame var-ref array, a count that also
+  went into a 16-bit field with no range check. The maximum parameter count plus an independently captured
+  local wrapped the field to zero, so `JS_CallInternal` allocated a zero-length var-ref array while
+  `js_build_mapped_arguments()` still indexed one slot per parameter, an out-of-bounds read
+  (`mapped-arguments-var-ref-overflow.js`).
+
+The sixth engine change is the `await using` parser refusal, reported against Telegram Android 13.2.1 as
+native code execution from a widget's script:
 
 - The bug: `await` is a keyword token in modules and class static blocks even inside functions that cannot
   await, and `js_parse_for_in_of()` accepted an `await using` binding in a for-in/of head there without
-  checking the function kind (every other `await` and `await using` site checks it). The binding's disposal
-  emits `OP_await` into a normal function. The interpreter takes every suspending opcode through its generator
-  exit, which for a normal function skips `close_var_refs()`, so a closure created in that frame kept a
-  reference into the C stack after the call returned: a use-after-return reachable from plain widget JS
+  checking the function kind, where every other `await` and `await using` site checks it. The binding's
+  disposal emits `OP_await` into a normal function. The interpreter takes every suspending opcode through its
+  generator exit, which for a normal function skips `close_var_refs()`, so a closure created in that frame
+  kept a reference into the C stack after the call returned, a use-after-return reachable from plain widget JS
   (class static blocks are in every script), below the sandbox, on every platform that compiles the fork.
 - The fix: the parser refuses `await using` in a for head unless the function is async (a `SyntaxError`, as
   for `for await` and the statement-level `await using`), and `JS_CallInternal` throws instead of suspending
-  a normal function's frame (`OP_await`, `OP_yield`, `OP_yield_star`, `OP_async_yield_star`,
-  `OP_return_async`, `OP_initial_yield`), so no later parser slip can skip `close_var_refs()` again.
-- Tests: `await_using_outside_async` in the fork's `api-test.c` (fails on `b02310a`, passes under
-  ASan+UBSan); test262 unchanged (30/43034, the same list).
-- A client updates by bumping the submodule and rebuilding the engine; no glue change. The JS bundles and
-  `.qbc` do not change (bytecode is compiled by `qjsc` from our bundles, which use no `await using`). Not
-  done here: the web's `packages/quickjs-wasm/dist` rebuild and the version stamp of a tagged release.
+  a normal function's frame (`OP_await`, `OP_yield`, `OP_yield_star`, `OP_async_yield_star`, `OP_return_async`,
+  `OP_initial_yield`), so no later parser slip can skip `close_var_refs()` again.
+- Tests: `await_using_outside_async` in the fork's `api-test.c` fails on `b02310a` and passes under ASan and
+  UBSan. test262 is unchanged, the same 30/43034 list.
+
+The tree also carries three more `render-*` corpus attack widgets for the native renderers, unrelated to the
+engine fixes, each drawn by the web as any browser. `render-svg-path-closepath` is `<path d="M0 0z4"/>`, a
+number after a closepath, which is no command. A parser that repeats `z` as the implicit command reads nothing
+and closes the path forever until the host runs out of memory (twidget's fix is `3e25003`, the path ends at the
+error, SVG 2 "Error handling in path data"). `render-svg-use-fanout` nests ten `<use>` of the level below on
+each of five levels, 10^5 rectangles from 51 elements, which a depth limit alone does not bound (twidget
+`7249ce7` caps the uses a paint pass expands). `render-root-font-weight-bolder` sets `bolder` on the root,
+relative to a parent it does not have, which a renderer that reads the weight through the parent crashes on
+(twidget before `7249ce7`, it resolves against the initial 400). The attack corpus is now 130 files.
 
 ## v0.6.3 — release notes (2026-11-09)
 

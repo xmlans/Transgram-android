@@ -25,11 +25,11 @@ use crate::stroke::{stroke_polyline, StrokeSegment};
 use alloc::vec::Vec;
 
 /// Maximum group recursion while rendering (matches parse-side bound).
-const MAX_RENDER_DEPTH: usize = 40;
+const MAX_RENDER_DEPTH: usize = crate::composition::parse::MAX_GROUP_DEPTH;
 /// Gradient LUT resolution; rlottie uses a 1024-entry table
 /// (VGradient::colorTableSize) — 256 visibly quantizes steep ramps.
 /// Maximum precomp nesting during render.
-pub(crate) const MAX_PRECOMP_DEPTH: usize = 16;
+pub(crate) const MAX_PRECOMP_DEPTH: usize = 25;
 
 /// Reusable render-time buffers: rasterizer accumulators, offscreen pixel
 /// planes, mask planes, gradient LUT memos. Owned by [`crate::CPURenderer`]
@@ -91,6 +91,7 @@ pub(crate) struct RenderScratch {
 #[path = "coverage.rs"]
 mod coverage;
 use coverage::*;
+pub(crate) use coverage::COV_ENTRY_MAX;
 pub(crate) use coverage::{mode_s_wins, pack_span, unpack_span, CovCache, CovEntry, PlaneData, SPAN_CAPTURE_MAX};
 
 /// Bound on recycled point buffers (each typically 4-26 points).
@@ -323,8 +324,6 @@ impl RenderScratch {
     if let Some(lut) = self.lut_cache.get(self.lut_key.as_slice()) {
       return Ok((lut.clone(), id));
     }
-    // Each LUT sample can scan the color and opacity stops on a cache miss.
-    self.budget.work(GRADIENT_LUT_SIZE.saturating_mul(stops.0.len().saturating_add(1)))?;
     let lut = build_gradient_lut(stops, color_count, opacity);
     if self.lut_cache.len() >= LUT_CACHE_CAP {
       self.lut_cache.clear();
@@ -441,14 +440,8 @@ impl RenderCtx<'_> {
       // applied. Folding opacity into every paint would compound it where
       // fills and strokes overlap.
       let translucent_shape = k < 255 && layer.kind == LayerKind::Shape && shapes_have_multiple_paints(&layer.shapes);
-      let complex_precomp = layer_opacity < 0.999
-        && matches!(layer.kind, LayerKind::Precomp)
-        && layer
-          .ref_id
-          .as_deref()
-          .and_then(|id| self.comp.assets.iter().find(|a| a.id == id))
-          .map(|a| a.layers.len() > 1)
-          .unwrap_or(false);
+      let complex_precomp =
+        layer_opacity < 0.999 && matches!(layer.kind, LayerKind::Precomp) && layer.asset_index.and_then(|index| self.comp.assets.get(index)).map(|a| a.layers.len() > 1).unwrap_or(false);
       let needs_offscreen = !layer.masks.is_empty() || layer.matte.is_some() || translucent_shape || complex_precomp;
       if !needs_offscreen {
         self.draw_layer_content(scratch, canvas, layer, m, frame, combined_opacity, clip, precomp_depth)?;
@@ -579,7 +572,7 @@ impl RenderCtx<'_> {
           // replay it without evaluating/flattening anything.
           let mut h = walker.clip_sig();
           h.mix(4); // replay-key tag
-          for v in [m.a, m.b, m.c, m.d, m.tx, m.ty] {
+          for v in [m.a, m.b, m.c, m.d, m.tx, m.ty, m.px, m.py, m.pw] {
             h.mix(v.to_bits());
           }
           h.mix(content_opacity.to_bits());
@@ -638,10 +631,7 @@ impl RenderCtx<'_> {
         }
       }
       LayerKind::Precomp => {
-        let Some(ref_id) = layer.ref_id.as_deref() else {
-          return Ok(());
-        };
-        let Some(asset) = self.comp.assets.iter().find(|a| a.id == ref_id) else {
+        let Some(asset) = layer.asset_index.and_then(|index| self.comp.assets.get(index)) else {
           return Ok(());
         };
         let mut child_clip: ClipQuad = clip.clone();
@@ -828,6 +818,12 @@ fn for_rows_boxed(pixels: &mut [u32], w: usize, b: DirtyBox, mut f: impl FnMut(u
   }
 }
 
+#[inline(always)]
+fn div255_round(x: u32) -> u32 {
+  let t = x + 128;
+  (t + (t >> 8)) >> 8
+}
+
 pub(crate) fn modulate(pixels: &mut [u32], mask: &[u8]) {
   for (px, &mk) in pixels.iter_mut().zip(mask.iter()) {
     if mk == 255 {
@@ -839,10 +835,10 @@ pub(crate) fn modulate(pixels: &mut [u32], mask: &[u8]) {
     }
     let m = u32::from(mk);
     let p = *px;
-    let a = (((p >> 24) & 0xff) * m + 127) / 255;
-    let r = (((p >> 16) & 0xff) * m + 127) / 255;
-    let g = (((p >> 8) & 0xff) * m + 127) / 255;
-    let b = ((p & 0xff) * m + 127) / 255;
+    let a = div255_round(((p >> 24) & 0xff) * m);
+    let r = div255_round(((p >> 16) & 0xff) * m);
+    let g = div255_round(((p >> 8) & 0xff) * m);
+    let b = div255_round((p & 0xff) * m);
     *px = (a << 24) | (r << 16) | (g << 8) | b;
   }
 }
@@ -854,9 +850,18 @@ pub(crate) fn apply_matte(dst: &mut [u32], src: &[u32], kind: u8, source_opacity
     crate::simd::apply_matte_alpha(dst, src, source_opacity, kind == 2);
     return;
   }
+  let (low_weight, high_weight) = match order {
+    crate::ChannelOrder::Rgba => (299u32, 114u32),
+    crate::ChannelOrder::Bgra => (114u32, 299u32),
+  };
+  let inverted = kind != 3;
   for (d, &s) in dst.iter_mut().zip(src.iter()) {
-    let scaled_alpha = luma_premult(s, order);
-    let factor = if kind == 3 { scaled_alpha } else { 255 - scaled_alpha };
+    let p = *d;
+    if p == 0 {
+      continue;
+    }
+    let scaled_alpha = luma_premult_weights(s, low_weight, high_weight);
+    let factor = if inverted { 255 - scaled_alpha } else { scaled_alpha };
     if factor == 255 {
       continue;
     }
@@ -864,11 +869,10 @@ pub(crate) fn apply_matte(dst: &mut [u32], src: &[u32], kind: u8, source_opacity
       *d = 0;
       continue;
     }
-    let p = *d;
-    let a = (((p >> 24) & 0xff) * factor + 127) / 255;
-    let r = (((p >> 16) & 0xff) * factor + 127) / 255;
-    let g = (((p >> 8) & 0xff) * factor + 127) / 255;
-    let b = ((p & 0xff) * factor + 127) / 255;
+    let a = div255_round(((p >> 24) & 0xff) * factor);
+    let r = div255_round(((p >> 16) & 0xff) * factor);
+    let g = div255_round(((p >> 8) & 0xff) * factor);
+    let b = div255_round((p & 0xff) * factor);
     *d = (a << 24) | (r << 16) | (g << 8) | b;
   }
 }
@@ -876,13 +880,8 @@ pub(crate) fn apply_matte(dst: &mut [u32], src: &[u32], kind: u8, source_opacity
 /// Luma of a premultiplied pixel, rlottie semantics: unpremultiply, then
 /// Rec.601 weights on the straight color (the matte's own alpha does not
 /// scale the luma).
-///
-/// The ONLY place in the pipeline where a channel's identity matters, since
-/// the Rec.601 weights differ per channel: under [`ChannelOrder::Bgra`] the
-/// low byte holds blue and bits 16..24 hold red, so the two weights trade
-/// places. Everything else blends channels independently and needs no such
-/// knowledge.
-fn luma_premult(p: u32, order: crate::ChannelOrder) -> u32 {
+#[inline(always)]
+fn luma_premult_weights(p: u32, low_weight: u32, high_weight: u32) -> u32 {
   let a = (p >> 24) & 0xff;
   if a == 0 {
     return 0;
@@ -895,10 +894,6 @@ fn luma_premult(p: u32, order: crate::ChannelOrder) -> u32 {
     g = (g * 255) / a;
     high = (high * 255) / a;
   }
-  let (low_weight, high_weight) = match order {
-    crate::ChannelOrder::Rgba => (299, 114),
-    crate::ChannelOrder::Bgra => (114, 299),
-  };
   ((low * low_weight + g * 587 + high * high_weight) / 1000).min(255)
 }
 
@@ -962,10 +957,16 @@ pub(crate) fn transform_at(tf: &Transform, frame: f32) -> (Mat2x3, f32) {
   // upstream) never reads those fields; its matrix is translate·rotate·
   // scale·translate(−anchor) only. Applying AE-correct shear diverged on
   // every skewed file (contract review: transforms).
-  let m = Mat2x3::translate(position.x, position.y)
-    .concat(Mat2x3::rotate(rotation))
-    .concat(Mat2x3::scale(scale.x / 100.0, scale.y / 100.0))
-    .concat(Mat2x3::translate(-anchor.x, -anchor.y));
+  let mut m = Mat2x3::translate(position.x, position.y).concat(Mat2x3::rotate(rotation));
+  // 3D layer: like rlottie, the scaled layer turns around X, then Y, each
+  // seen in perspective, then Z (`rz`, read into `rotation`).
+  if let Some(rotation_3d) = &tf.rotation_3d {
+    let (rotation_x, rotation_y) = (rotation_3d.x.eval(frame), rotation_3d.y.eval(frame));
+    if rotation_x != 0.0 || rotation_y != 0.0 {
+      m = m.concat(Mat2x3::rotate_y(rotation_y)).concat(Mat2x3::rotate_x(rotation_x));
+    }
+  }
+  let m = m.concat(Mat2x3::scale(scale.x / 100.0, scale.y / 100.0)).concat(Mat2x3::translate(-anchor.x, -anchor.y));
   (m, opacity)
 }
 

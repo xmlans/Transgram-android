@@ -125,7 +125,7 @@ public class MessagesSearchAdapter extends RecyclerListView.SelectionAdapter imp
             storiesList.cancel();
         }
 
-        if (!TextUtils.isEmpty(hashtag)) {
+        if (!TextUtils.isEmpty(hashtag) && !org.transgram.simple.SimpleMode.stories()) { // TransGram
             storiesListQuery = query;
             storiesList = new StoriesController.SearchStoriesList(currentAccount, username, hashtag);
             if (instant) {

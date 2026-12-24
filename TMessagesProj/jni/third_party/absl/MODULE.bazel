@@ -16,24 +16,43 @@
 
 module(
     name = "abseil-cpp",
-    version = "20240116.3",
-    compatibility_level = 1,
+    version = "head",
 )
 
-# Only direct dependencies need to be listed below.
-# Please keep the versions in sync with the versions in the WORKSPACE file.
+cc_configure = use_extension(
+    "@rules_cc//cc:extensions.bzl",
+    "cc_configure_extension",
+    dev_dependency = True,
+)
+use_repo(cc_configure, "local_config_cc")
 
-bazel_dep(name = "bazel_skylib",
-          version = "1.5.0")
+bazel_dep(name = "rules_cc", version = "0.2.22")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "platforms", version = "1.1.0")
 
-bazel_dep(name = "google_benchmark",
-          version = "1.8.3",
-          repo_name = "com_github_google_benchmark",
-          dev_dependency = True)
+bazel_dep(
+    name = "google_benchmark",
+    version = "1.9.5",
+    dev_dependency = True,
+)
 
-bazel_dep(name = "googletest",
-          version = "1.14.0.bcr.1",
-          repo_name = "com_google_googletest")
+# Note: Googletest is NOT a dev_dependency. Some Abseil test utilities
+# intended to be used by Abseil users depend on GoogleTest.
+bazel_dep(
+    name = "googletest",
+    version = "1.18.0",
+)
 
-bazel_dep(name = "platforms",
-          version = "0.0.8")
+# Note: Gloop is NOT a dev_dependency, but should never be used directly.  It is only included here
+# so that we can give visibility into Abseil internals.
+bazel_dep(
+    name = "gloop",
+    version = "20260708.rc1",
+    repo_name = "do_not_use_for_gloop_visibility_only",
+)
+
+bazel_dep(name = "docker_toolchain", version = "0.1", dev_dependency = True)
+local_path_override(
+    module_name = "docker_toolchain",
+    path = "ci/docker_toolchain",
+)

@@ -16,6 +16,13 @@ namespace libyuv {
 extern "C" {
 #endif
 
+// Note: every register written by an inline asm block (vector, general
+// purpose, mask/predicate, "cc" for flags and "memory" for stores) must be
+// listed in its clobber list, even when the ABI treats it as caller-saved.
+// With LTO/LTCG the compiler may keep values live in any register across the
+// asm statement, and other OS ABIs (e.g. Windows) differ in which registers
+// are callee-saved. List "memory" first, then "cc", then registers.
+
 #if !defined(LIBYUV_DISABLE_SME) && defined(CLANG_HAS_SME) && \
     defined(__aarch64__)
 
@@ -1054,12 +1061,10 @@ __arm_locally_streaming void Convert8To8Row_SME(const uint8_t* src_y,
 
 __arm_locally_streaming void Convert8To16Row_SME(const uint8_t* src_y,
                                                  uint16_t* dst_y,
-                                                 int scale,
+                                                 int bits,
                                                  int width) {
-  // (src * 0x0101 * scale) >> 16.
-  // Since scale is a power of two, compute the shift to use to avoid needing
-  // to widen to int32.
-  const int shift = __builtin_clz(scale) - 15;
+  // (src * 0x0101) >> (16 - bits).
+  const int shift = 16 - bits;
 
   uint64_t vl;
   asm volatile(

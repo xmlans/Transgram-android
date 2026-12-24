@@ -36,12 +36,13 @@ pnpm workspace). A framework change touches `packages/` only.
 - `packages/desktop` — the Qt-free C++ core for tdesktop-class hosts.
 - `packages/tools/qjsc` — the bytecode compiler built from the vendored quickjs-ng.
 - `packages/conformance` — the widget profile conformance set that ships with the
-  framework tag: `catalogue.json` (279 profile features, statuses synced from `profile.json`), `auto/`
-  (68 self-checking widgets; `auto/26-context-*` per message context; `auto/28`–`30` widget patterns the iOS/Android clients drew
+  framework tag: `catalogue.json` (284 profile features, statuses synced from `profile.json`), `auto/`
+  (71 self-checking widgets; `auto/26-context-*` per message context; `auto/28`–`30` widget patterns the iOS/Android clients drew
   wrong, a grid row with a % fill, a 3×3 board with SVG marks, `transform-box: fill-box`: a client's renderer fixes them, not the widget;
   `auto/31`–`35`, `38`–`43` (the heavy-box limit, which the renderer counts) and `44` (the node cap) must be stopped by the
   host, `"stops"` in the header, `auto/37` runs 16 heavy boxes and 20 disabled buttons; `auto/36` and `visual/17` are drawn with the client's time over
-  the corner, `"safeArea"` in the header, sent without a caption and with one above), `visual/` (21 widgets for people + `visual/sdk`, 26 client-SDK cases),
+  the corner, `"safeArea"` in the header, sent without a caption and with one above; `auto/46`–`48` run on the bot's profile
+  page, `"surface": "profile"` with a profile message kind in the header, the page's height gate (4000 px at 390 px), not posted by the test bot), `visual/` (21 widgets for people + `visual/sdk`, 26 client-SDK cases),
   `refs/` (reference pictures posted next to the visual widgets), `manifest.json`, `channel.json`
   (the test-channel posts), `tools/report.mjs`; every widget fits a mini-widget (`build.ts --sizes`
   gates 3800 B after zlib at level 9) and a bubble (at most 560 px tall at 320 px wide, under the 600 px cap: `build.ts`
@@ -99,7 +100,9 @@ pnpm workspace). A framework change touches `packages/` only.
 
 Policy: `strict` is the default on every host (gesture gate for privileged
 bridge calls, the counted caps of "Strict limits from the start" in `docs/decisions.md`:
-2000 nodes, 32 K per text value, 48 K of document text, 8 K per attribute, 10 000 ops per batch (the shim hands a long
+2000 nodes, 1024 nesting levels (the web renders through a shadow root with no per-widget iframe, where a renderer-process
+crash on extreme nesting takes the whole chat page down; Chromium dies at ~1650, under the node cap), 32 K per text value,
+48 K of document text, 8 K per attribute, 10 000 ops per batch (the shim hands a long
 flush over in parts of ~1000), 4000 canvas commands per op, 400 CSS rules / 32 `@keyframes`, 2048² canvas pixels together,
 past which the validator's fatal `limit` diagnostic stops the widget; 16 heavy boxes, 2 of them with `backdrop-filter`
 (the renderer counts, `paint-policy.ts`, and the host stops); 128 layout queries per task (the glue); text budgets over text nodes, visible and
@@ -214,8 +217,8 @@ re-parses the serialised HTML on every batch (the HTMLBubbles model).
 git submodule update --init           # QuickJS (TelegramMessenger/quickjs fork) in packages/ios/Sources/CQuickJS/quickjs
 corepack pnpm install                 # pnpm is not on PATH here
 corepack pnpm dev                     # 127.0.0.1:5173 (or .claude/launch.json "dev")
-corepack pnpm test:unit               # 934 core tests, including the stress kit's limits (strict-limits.test.ts, query-budget.test.ts, capture.test.ts), the heavy-box rule (paint-policy.test.ts, renderer-paint.test.ts), the CSS fast path against css-tree (css-fast-path.test.ts), VERSION.json and the wasm dist (version.test.ts, wasm-dist.test.ts), the wallet (sdk.test.ts, sdk-policy.test.ts), the content safe area (safe-area.test.ts), coalesced move deltas and projected 3D showcase checks (06-cat's size check counts zlib with this machine's Node: 3798 B here, 3746 B with the server's zlib); binary ops corpus uses a fixed Date
-corepack pnpm test:attacks            # 127 files (6 render-*: renderer exhaustion by markup alone, for the native clients, the web lays them out as any page; 6 paint-*: the heavy-box limit stops them; 5 request-* on the bot's requests; 3 wallet-*: no window without a tap, a forged wire, one window per grant; haptic-timer-buzz: haptics need a touch, v0.2.2; activation-pointer-capture, activation-touch-swipe with CDP touch input, css-light-dark-url in both themes, mem-huge-bitmaps, timer-id-reuse: the tweb audit; regexp-delete-recompile: the QuickJS RegExp-delete UAF, upstream 3d5cb14, v0.6.1; parser-scope-oob: the QuickJS parser scope out-of-bounds hardening, v0.6.2), canary hits must be 0 (the web demo runs strict; VITE_TW_POLICY=compat or ?policy=compat for the old limits)
+corepack pnpm test:unit               # 970 core tests, including deep documents with QuickJS on a 128 KB stack and the 1024 nesting-depth cap (deep-dom.test.ts, strict-limits.test.ts), the stress kit's limits (strict-limits.test.ts, query-budget.test.ts, capture.test.ts), the heavy-box rule (paint-policy.test.ts, renderer-paint.test.ts), the CSS fast path against css-tree (css-fast-path.test.ts), VERSION.json and the wasm dist (version.test.ts, wasm-dist.test.ts), the wallet (sdk.test.ts, sdk-policy.test.ts), the content safe area (safe-area.test.ts), coalesced move deltas and projected 3D showcase checks (06-cat's size check counts zlib with this machine's Node: 3798 B here, 3746 B with the server's zlib); binary ops corpus uses a fixed Date
+corepack pnpm test:attacks            # 133 files (9 render-*: renderer exhaustion by markup alone, for the native clients, the web lays them out as any page; 8 paint-*: the heavy-box limit stops them, two of them at sizes past which the Android client crashed or ran out of memory when an engine sent such a list anyway; 5 request-* on the bot's requests; 3 wallet-*: no window without a tap, a forged wire, one window per grant; haptic-timer-buzz: haptics need a touch, v0.2.2; activation-pointer-capture, activation-touch-swipe with CDP touch input, css-light-dark-url in both themes, mem-huge-bitmaps, timer-id-reuse: the tweb audit; regexp-delete-recompile: the QuickJS RegExp-delete UAF, upstream 3d5cb14, v0.6.1; parser-scope-oob: the QuickJS parser scope out-of-bounds hardening, v0.6.2; deep-nesting: the validator's 1024 nesting-depth cap stops a document nested past it, v0.6.5), canary hits must be 0 (the web demo runs strict; VITE_TW_POLICY=compat or ?policy=compat for the old limits)
 corepack pnpm test:activation         # privileged bridge calls need a real gesture (strict)
 corepack pnpm test:gestures           # who gets a press (docs/sdk-v1.md §5.5, gesture-policy.ts): the dev app's bubble in phone mode cancels a hold / swipe on touch-action: auto, none gets contextmenu, a vertical drag is the chat's on none and pan-x too, the engine's widened touch-action, a double tap is always the widget's (dblclick), the leading 20 px, desktop and off modes, the width control and the size row; iframe + shadow
 corepack pnpm test:sdk                # SDK v1 on the web host (docs/sdk-v1.md): theme variables on the renderer root, the UA layer's root and text defaults on the text tokens, gesture claims, storage across a restart, locale, link and haptic actions; the widget's state and requests through the dev app's mock bot (requests in an original, a group, a live and a plain forward, the state events, copyText, background requests, the poll demo); iframe + shadow
@@ -236,7 +239,7 @@ corepack pnpm build:ios               # bundles → packages/ios/Sources/WidgetS
 corepack pnpm build:macos             # same outputs (the macOS demo references them)
 corepack pnpm build:android           # bundles → packages/android/widget-sandbox/src/main/assets/WidgetJS, corpus → apps/android/demo/src/main/assets/Corpus
 corepack pnpm build:desktop           # bundles → packages/desktop/WidgetJS, fixture → packages/desktop/tests/fixtures
-cd packages/desktop && cmake -S . -B build -G Ninja && cmake --build build && ./build/twidget-tests && ./build/twidget-run --attacks   # C++ core: 86 tests; 121 attacks, 0 leaks into validated ops; also --corpus ../../corpus/compat
+cd packages/desktop && cmake -S . -B build -G Ninja && cmake --build build && ./build/twidget-tests && ./build/twidget-run --attacks   # C++ core: 87 tests; 133 attacks, 0 leaks into validated ops; also --corpus ../../corpus/compat
 packages/quickjs-wasm/build.sh [--docker]   # rebuild dist/ + dist.sha256 (emscripten 6.0.12 pinned; --docker: the emsdk image by digest); --check [--docker]: rebuild in a temp dir and compare
 corepack pnpm tsx packages/core/scripts/profile-build.ts   # after editing packages/core/profile.json: regenerates src/shared/profile-tables.ts + docs/profile-v1.md + the out lists in docs/widget-runtime-profile.md (the guide's and its agent block's) (--check: exit 1 when stale; profile.test.ts runs it); then pnpm build:ios|android|desktop
 corepack pnpm tsx packages/core/scripts/intl-cases.ts   # after adding an Intl case (or an ICU update of Node): rewrites packages/core/tests/fixtures/intl-cases.json with V8's answers (--check: exit 1 when stale; intl-cases.test.ts runs it); then pnpm build:ios|android|desktop copy it to the native tests
@@ -245,17 +248,17 @@ corepack pnpm tsx scripts/conformance/run-web.ts --origin http://127.0.0.1:5173 
 corepack pnpm tsx scripts/stress/build.ts   # rebuild the stress kit (packages/stress) after editing scripts/stress/loads.ts: widgets, manifest, README table; gates: size, and through the sandbox boots/profile/height (starts a dev server, or --origin; --sizes: sizes only)
 corepack pnpm tsx scripts/stress/run-web.ts --origin http://127.0.0.1:5173 && node packages/stress/tools/report.mjs --out reports/stress/summary reports/stress/*.json   # the stress kit on the web renderers (iframe, shadow; --pass production = strict, where each ladder stops; --warmup/--measure) → summary.md
 corepack pnpm tsx scripts/profile/probes.ts && corepack pnpm tsx scripts/profile/corpus.ts   # the feature probes and corpus usage behind the historical draft docs/widget-profile-draft.md and widget profile 1 (docs/profile-v1.md): 53 probes through validator + Blitz + litehtml (desktop build with both; historical, the prototypes are frozen), then feature usage over the four corpora → reports/profile/
-cd packages/android && JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ./gradlew :widget-sandbox:testDebugUnitTest :widget-sandbox:connectedDebugAndroidTest   # 37 JVM + 128 instrumented tests (the SdkPolicy fixture runs in both); needs a booted emulator (AVD twidget-35)
+cd packages/android && JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ./gradlew :widget-sandbox:testDebugUnitTest :widget-sandbox:connectedDebugAndroidTest   # 39 JVM + 129 instrumented tests (the SdkPolicy fixture runs in both); needs a booted emulator (AVD twidget-35)
 corepack pnpm tsx packages/core/scripts/sandbox-node.ts corpus/compat/tabs.html --verbose   # also prints the widget's size as the server counts it (zlib -9 / raw, limits 4096 / 32768, src/shared/widget-size.ts) and the resize anchor when the widget set one with a warning or an error line
 corepack pnpm tsx packages/core/scripts/sandbox-node.ts --guide   # the agent block of the authors' guide (docs/widget-runtime-profile.md): the standalone system prompt for a model writing widgets (a bot's model sees only it; its out list is generated by profile-build.ts)
 corepack pnpm tsx packages/core/scripts/sandbox-node.ts widget.html --width 360 --hold 120,40 --double-tap 120,40 --swipe 60,80,120,0 --tap x,y --right-click x,y [--desktop] [--json]   # the real renderer core in headless Chromium at that bubble width (content height) and the heavy boxes (`paint: N (max 16)`) and the presses on a phone's bubble: per press the element, its touch-action claim, the policy's outcome, the events the widget received, a hint
 corepack pnpm tsx packages/core/scripts/sandbox-node.ts corpus/interactive/01-poll.html --message private --public-data '{"v":[3,5,1]}' --viewer 1001,Ann,Lee,ann_lee --width 360 --tap 60,50 --answer '{"result":"{\"voted\":0}"}' [--message group|via-bot|no-queries|live-copy|copy|preview] [--chat-data s] [--answer-error TIMEOUT] [--set-data json] [--offscreen] [--safe-area 24,64]   # the widget's state (chat state, shared state) and the server's flags for a kind of message, every request answered (or failed); a `request` line per request (sent by a tap / in the background / held off screen / refused and why, what came back), a `copyText` line per copy; `--offscreen` boots the widget hidden and then shows it, as Telegram's clients do; `--safe-area bottom[,cornerRight[,cornerLeft]]` is the client's time over a widget with no caption below it (docs/sdk-v1.md §2.17)
 scripts/android-bench.sh webview|none 20 [prewarm]   # renderer start-up/memory bench in the Android demo (needs installDebug + emulator; blitz|litehtml need a -Ptw.nativeRenderers=true build); POOLS=1 = validator pool; python3 -I scripts/android-bench-print.py --table <names>; docs/android-renderer-bench.md
-xcodebuild test -scheme WidgetSandbox-Package -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5'   # 353 discovered tests, including 8 task-boundary regressions (the test scheme SwiftPM generates; on the iOS 27 simulator IntlBridgeTests.testPluralRulesMatchICU fails on es/bg ordinals, an ICU difference of the OS, older than this code); corpus/attacks also runs through the native node model (AttackCorpusNativeModelTests)
+xcodebuild test -scheme WidgetSandbox-Package -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5'   # 354 discovered tests, including 8 task-boundary regressions (the test scheme SwiftPM generates; on the iOS 27 simulator IntlBridgeTests.testPluralRulesMatchICU fails on es/bg ordinals, an ICU difference of the OS, older than this code); corpus/attacks also runs through the native node model (AttackCorpusNativeModelTests)
 cd apps/ios/DemoApp && xcodegen generate && xcodebuild build -scheme TwidgetDemo -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' CODE_SIGNING_ALLOWED=NO -derivedDataPath /tmp/twidget-sim && xcrun simctl install booted /tmp/twidget-sim/Build/Products/Debug-iphonesimulator/TwidgetDemo.app && xcrun simctl launch booted org.telegram.widgetsandbox.TwidgetDemo   # the demo on the WebView renderer; with TW_NATIVE_RENDERERS=YES on xcodebuild the pre-build phases also build the frozen prototypes (apps/renderer-blitz/build-apple.sh: rustup cargo; apps/renderer-litehtml/build-apple.sh: cmake + ninja), and --blitz / --litehtml pick them
 xcrun simctl launch booted org.telegram.widgetsandbox.TwidgetDemo --autorun feed --feed max --feed-count 40 --feed-scroll step   # chat feed (iOS only): scripted scroll, feed-report.json in the app container; `--feed baseline`, `--feed-set pools=false,…`; build with -configuration Release for numbers (docs/chat-feed-ios.md); the feed has the web feed's bar: renderer WebView | Blitz | litehtml switched live, pool on/off, hostile bubble, corpus, count, reset, ▶ scroll (`--feed-set renderer=blitz,hostile=cpu-raf-burn,corpus=showcase`)
 swift test --filter TaskRendererHostTests   # 8 Swift host regressions: task/ops/query ordering, JSON/binary, startup buffering, exceptions, CPU stops, destroy, plain-renderer parity; Debug, no WebView or native renderer needed
-xcodebuild test -scheme WidgetSandbox-Package -destination 'platform=macOS'   # 351 discovered tests, including 8 task-boundary regressions (testPluralRulesMatchICU as on iOS 27 on macOS 27); the frame-pause test is iOS-only (xctest windows are never "visible" on macOS)
+xcodebuild test -scheme WidgetSandbox-Package -destination 'platform=macOS'   # 354 discovered tests, including 8 task-boundary regressions (testPluralRulesMatchICU as on iOS 27 on macOS 27); the frame-pause test is iOS-only (xctest windows are never "visible" on macOS)
 cd apps/macos/DemoApp && xcodegen generate && xcodebuild build -scheme TwidgetDemoMac -destination 'platform=macOS' -derivedDataPath /tmp/twidget-mac && /tmp/twidget-mac/Build/Products/Debug/TwidgetDemoMac.app/Contents/MacOS/TwidgetDemoMac --autorun attacks   # also generated|compat|pause; --features binaryOps,canvasWords runs the attacks through the Swift native node model (NativeValidator), which Playwright never exercises; reports in ~/Library/Application Support/org.telegram.widgetsandbox.TwidgetDemoMac
 ```
 
@@ -495,6 +498,34 @@ distinct array the v0.6.2 `scope_level < 0` backstop does not cover. The fix ret
 and adds an ASan regression (`parser_label_out_of_memory` in `api-test.c`). The web ships a rebuilt
 `packages/quickjs-wasm/dist`. The JS bundles and `.qbc` only gain the new version stamp. A client updates by
 bumping the submodule and rebuilding the engine, no glue change.
+2026-11-10: v0.6.4 (`docs/changes.md`), a QuickJS security release: the fork pin moves to fork master `b526a817`,
+which reconciles the v0.6.3 engine with five memory-safety fixes and the `await using` parser refusal (`ca3594d`,
+already on main as an unreleased submodule bump). The five, each reachable from plain widget JS below the sandbox
+and each with an ASan regression test in the fork's `tests/`: a use-after-free in
+`FinalizationRegistry.prototype.unregister()` (a held value freeing a later entry's target under the walk), a
+use-after-free in `Map.prototype.clear()` with an iterator value (the cached next record freed through the
+iterator's finalizer, shared with `Set.prototype.clear()`), an abort in `reset_weak_ref()` when a `WeakRef` is a
+`WeakMap` value for the same target, and two 16-bit count wraps that read out of bounds — a direct `eval` with too
+many closure variables and a mapped `arguments` with too many captured variables. The `await using` fix refuses
+the binding in a for head outside an async function and makes `JS_CallInternal` throw rather than suspend a normal
+frame, closing the use-after-return reported against Telegram Android 13.2.1. The web ships a rebuilt
+`packages/quickjs-wasm/dist`. The JS bundles and `.qbc` only gain the new version stamp. A client updates by
+bumping the submodule and rebuilding the engine, no glue change.
+2026-11-12 (unreleased, branch `claude/bot-profile-4c4c94`): the bot's profile page, an addition to SDK v1 (`docs/changes.md` "Unreleased",
+`docs/decisions.md` "The bot's profile page", `P1-profile`; `docs/sdk-v1.md` §2.17, §2.19, §5.15): the same widget full
+screen on a bot's profile page. `context.surface` (`message` | `profile`) on every host and `TelegramWidget.surface`; the
+geometry per place in `profile.json` `tables.surfaces` (a bubble 50–600 px, a page at least the viewport and at most the
+provisional 4000 px ceiling, no width cap, no resize anchor); the device's edges as a second safe-area layer
+(`--tg-safe-area-inset-*`, `TelegramWidget.safeAreaInset`, `safeAreaChanged`, `safeArea` / `setSafeArea` on every host;
+0 in a bubble) under the client's chrome (`contentSafeArea`: the header and the Start button on a page, no corners;
+both layers any finite value ≥ 0 on a page, no ranges, 2026-11-14);
+`env(safe-area-inset-*)` is the sum, `calc(var(--tg-safe-area-inset-…, 0px) + var(--tg-content-safe-area-inset-…))`, and
+the UA layer pads the body by it on four sides; `--tg-viewport-height` from the host's `viewportHeight`; the server's
+flags as they are (2026-11-14: none before Start, so no requests, viewer or wallet; the whitelist only shows the page),
+no `chatType` on a page on every host and in the shim, the two phases as `WIDGET_MESSAGE_KINDS` (no new member,
+`sdk-policy` and its twins unchanged); the harness's `--surface profile` / `--viewport-height` / named `--safe-area`,
+the dev app's `?surface=profile`, conformance `auto/46`–`48`. The server's call, the whitelist and the clients' screens
+are not built.
 Open: the renderer and engine pools on Android (the validator pool is there: `ValidatorPool`, `WidgetHost.Options.pools` / `sharedValidatorThread`; the Android renderer bench, `docs/android-renderer-bench.md`, puts QuickJS + validator at 6.3 MB per bubble against 1–4 MB for any renderer), device pentest of the
 WebView blockers on both platforms (no client renders through a WebView; their own renderers' conformance and attack-corpus
 runs are not in yet), no host passes the OS's reduced-motion setting (the validator can answer it), the renderer's frame

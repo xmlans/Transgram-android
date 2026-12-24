@@ -70,7 +70,7 @@ public final class SettingsBackup {
             String k = e.getKey();
             Object v = e.getValue();
             if (k.equals("enabled") || k.equals("ann_downloads")
-                    || k.equals("name_clean") || k.equals("call_group_joinleave")
+                    || k.equals("name_clean") || k.equals("voice_text") || k.equals("call_group_joinleave")
                     || k.equals("ocr_enabled") || k.equals("ocr_in_speech") || k.equals("ocr_wifi_only")) {
                 if (v instanceof Boolean) out.put(k, v);
             } else if (k.equals("speech")) {

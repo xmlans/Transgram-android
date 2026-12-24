@@ -23,6 +23,7 @@
     <string name="SgWhoReactedUnavailable">无法打开回应列表</string>
     <string name="SgReactionRemoved">已取消回应</string>
     <string name="SgPollSubmit">提交投票</string>
+    <string name="SgRevealSpoiler">显示剧透内容</string>
     <string name="SgPollChecked">已勾选</string>
     <string name="SgPollUnchecked">已取消勾选</string>
     <string name="SgActReplyPrivate">私聊回复</string>
@@ -65,6 +66,8 @@
     <string name="SgSendUncompressed">不压缩发送</string>
     <string name="SgRecToVideo">切换为视频消息</string>
     <string name="SgRecToVoice">切换为语音消息</string>
+    <string name="TgRecToDictation">切换为说话转文字</string>
+    <string name="TgMediaShown">内容已显示</string>
     <string name="SgEnabled">使用 TransGram 朗读格式</string>
     <string name="SgSpeechHeader">消息朗读</string>
     <string name="SgPresetHeader">预设</string>
@@ -200,6 +203,20 @@
     <string name="TgMenuDetails">长按菜单显示“详情”</string>
     <string name="TgMenuRepeat">长按菜单显示“复读”</string>
     <string name="TgMenuInfo">详情显示消息的精确时间、ID、转发来源和文件信息。复读会把同一条消息在当前聊天里再发一次。</string>
+    <string name="TgSimpleHeader">简洁模式</string>
+    <string name="TgSimpleAll">以下全部隐藏</string>
+    <string name="TgSimpleNews">隐藏“新闻”标签页</string>
+    <string name="TgSimpleWallet">隐藏钱包</string>
+    <string name="TgSimpleGifts">隐藏礼物</string>
+    <string name="TgSimpleStories">隐藏动态</string>
+    <string name="TgSimpleInfo">去掉用不到的按钮和标签页。隐藏动态后，看不到也发不了动态，也不会再收到新动态的通知。这里不会删除任何内容，关掉开关就会恢复。别人送你的礼物、聊天里转给你的动态仍然可以打开。</string>
+    <string name="TgVoiceTextHeader">语音消息转文字</string>
+    <string name="TgVoiceText">自动念出语音里的文字</string>
+    <string name="TgVoiceTextPacks">语言包和语音识别设置</string>
+    <string name="TgVoiceTextInfo">读屏停在语音消息上时，在这台手机上把语音转成文字并念出来，语音不会发到服务器。第一次使用要下载约 40 MB 的语言包。超过 5 分钟的语音和只能听一次的语音不会自动转。Telegram Premium 用户需要先在语音识别设置里选“在设备上”。</string>
+    <string name="TgVoiceTextUnavailable">Telegram 目前没有给这台设备提供语音识别，所以还不能自动把语音转成文字。</string>
+    <string name="TgVoiceTextDownloading">正在下载语音识别的语言包</string>
+    <string name="TgVoiceTextNoModel">要念出语音里的文字，请先到无障碍设置里下载语言包</string>
     <string name="TgPrivacyHeader">隐私</string>
     <string name="TgCleanLinks">发送时清理链接</string>
     <string name="TgCleanLinksInfo">删掉你发出的链接里的跟踪参数。b23.tv、xhslink.com、v.douyin.com 这类短链接，会先访问短链接网站拿到真实地址。</string>
@@ -222,7 +239,7 @@
     <string name="SgOcrCopy">全部复制</string>
     <string name="SgOcrClose">关闭</string>
     <string name="SgOcrCopied">已复制</string>
-    <string name="SgOcrHidden">这张图片被屏蔽为敏感内容，请先显示图片再识别文字</string>
+    <string name="SgOcrHidden">这张图片被遮住了，请先显示图片再识别文字</string>
     <string name="SgOcrErrModelMissing">还没有下载文字识别模型</string>
     <string name="SgOcrErrDecode">无法读取这张图片</string>
     <string name="SgOcrErrEmpty">没有识别到文字</string>

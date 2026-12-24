@@ -248,6 +248,7 @@ public class StoriesController {
     }
 
     public boolean hasStories(long dialogId) {
+        if (org.transgram.simple.SimpleMode.stories()) return false; // TransGram
         if (dialogId == 0) {
             return false;
         }
@@ -265,6 +266,7 @@ public class StoriesController {
     }
 
     public TL_stories.PeerStories getStoriesFromFullPeer(long dialogId) {
+        if (org.transgram.simple.SimpleMode.stories()) return null; // TransGram
         if (dialogId > 0) {
             TLRPC.UserFull userFull = MessagesController.getInstance(currentAccount).getUserFull(dialogId);
             if (userFull != null && userFull.stories != null && !userFull.stories.checkedExpired) {
@@ -281,6 +283,7 @@ public class StoriesController {
     }
 
     public boolean hasStories() {
+        if (org.transgram.simple.SimpleMode.stories()) return false; // TransGram
         return (dialogListStories != null && dialogListStories.size() > 0) || hasSelfStories();
     }
 
@@ -721,6 +724,7 @@ public class StoriesController {
     }
 
     public ArrayList<TL_stories.PeerStories> getDialogListStories() {
+        if (org.transgram.simple.SimpleMode.stories()) return new ArrayList<>(); // TransGram
         return dialogListStories;
     }
 
@@ -1033,7 +1037,7 @@ public class StoriesController {
     }
 
     private boolean isContactOrService(TLRPC.User user) {
-        return user != null && (user.contact || user.id == MessagesController.getInstance(currentAccount).storiesChangelogUserId);
+        return user != null && (user.contact || user.id == MessagesController.getInstance(currentAccount).config.storiesChangelogUserId.get());
     }
 
     private void applyToList(TL_stories.PeerStories currentUserStory) {
@@ -1116,6 +1120,7 @@ public class StoriesController {
     }
 
     public boolean hasSelfStories() {
+        if (org.transgram.simple.SimpleMode.stories()) return false; // TransGram
         long clientUserId = UserConfig.getInstance(currentAccount).clientUserId;
         TL_stories.PeerStories storyItem = allStoriesMap.get(clientUserId);
         if (storyItem != null && !storyItem.stories.isEmpty()) {
@@ -1382,6 +1387,7 @@ public class StoriesController {
     }
 
     public boolean hasUnreadStories(long dialogId) {
+        if (org.transgram.simple.SimpleMode.stories()) return false; // TransGram
         TL_stories.PeerStories userStories = allStoriesMap.get(dialogId);
         if (userStories == null) {
             userStories = getStoriesFromFullPeer(dialogId);
@@ -1408,6 +1414,7 @@ public class StoriesController {
     }
 
     public int hasUnreadStoriesLive(long dialogId) {
+        if (org.transgram.simple.SimpleMode.stories()) return 0; // TransGram
         TL_stories.PeerStories userStories = allStoriesMap.get(dialogId);
         if (userStories == null) {
             userStories = getStoriesFromFullPeer(dialogId);
@@ -1434,6 +1441,7 @@ public class StoriesController {
     }
 
     public boolean hasLiveStory(long dialogId) {
+        if (org.transgram.simple.SimpleMode.stories()) return false; // TransGram
         TL_stories.PeerStories userStories = allStoriesMap.get(dialogId);
         if (userStories == null) {
             userStories = getStoriesFromFullPeer(dialogId);
@@ -1455,6 +1463,7 @@ public class StoriesController {
     }
 
     public int getUnreadState(long dialogId, int storyId) {
+        if (org.transgram.simple.SimpleMode.stories()) return STATE_READ; // TransGram
         if (dialogId == 0) {
             return STATE_READ;
         }
@@ -1723,6 +1732,7 @@ public class StoriesController {
     }
 
     public ArrayList<TL_stories.PeerStories> getHiddenList() {
+        if (org.transgram.simple.SimpleMode.stories()) return new ArrayList<>(); // TransGram
         return hiddenListStories;
     }
 
@@ -1794,6 +1804,7 @@ public class StoriesController {
     }
 
     public boolean hasHiddenStories() {
+        if (org.transgram.simple.SimpleMode.stories()) return false; // TransGram
         return !hiddenListStories.isEmpty();
     }
 
@@ -2295,7 +2306,7 @@ public class StoriesController {
             }
             TLObject req;
 
-            final int captionLimit = UserConfig.getInstance(currentAccount).isPremium() ? MessagesController.getInstance(currentAccount).storyCaptionLengthLimitPremium : MessagesController.getInstance(currentAccount).storyCaptionLengthLimitDefault;
+            final int captionLimit = UserConfig.getInstance(currentAccount).isPremium() ? MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitPremium.get() : MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitDefault.get();
             if (edit) {
                 if (entry.botId != 0) {
                     TL_bots.editPreviewMedia editPreviewMedia = new TL_bots.editPreviewMedia();
@@ -4160,7 +4171,7 @@ public class StoriesController {
                     newPinnedOrder.remove((Object) id);
             }
 
-            final int limit = MessagesController.getInstance(currentAccount).storiesPinnedToTopCountMax;
+            final int limit = MessagesController.getInstance(currentAccount).config.storiesPinnedToTopCountMax.get();
             boolean hitLimit = newPinnedOrder.size() > limit;
             if (hitLimit) {
                 return true;
@@ -4214,7 +4225,7 @@ public class StoriesController {
 
             ArrayList<Integer> newPinnedOrder = new ArrayList<>(ids);
 
-            final int limit = MessagesController.getInstance(currentAccount).storiesPinnedToTopCountMax;
+            final int limit = MessagesController.getInstance(currentAccount).config.storiesPinnedToTopCountMax.get();
             boolean hitLimit = newPinnedOrder.size() > limit;
             if (hitLimit) {
                 newPinnedOrder.subList(limit, newPinnedOrder.size()).clear();
@@ -4521,8 +4532,8 @@ public class StoriesController {
 
     public StoryLimit checkStoryLimit() {
         final int countLimit = UserConfig.getInstance(currentAccount).isPremium() ?
-            MessagesController.getInstance(currentAccount).storyExpiringLimitPremium :
-            MessagesController.getInstance(currentAccount).storyExpiringLimitDefault;
+            MessagesController.getInstance(currentAccount).config.storyExpiringLimitPremium.get() :
+            MessagesController.getInstance(currentAccount).config.storyExpiringLimitDefault.get();
 
         if (getMyStoriesCount() >= countLimit) {
             return new StoryLimit(StoryLimit.LIMIT_COUNT, 0, 0);
@@ -4778,6 +4789,11 @@ public class StoriesController {
     }
 
     public boolean canPostStories(TLRPC.Chat chat) {
+        return !org.transgram.simple.SimpleMode.stories() && tgHasPostStoriesRight(chat); // TransGram
+    }
+
+    /** TransGram: the right itself, whatever simple mode hides (it also opens the channel's statistics). */
+    public boolean tgHasPostStoriesRight(TLRPC.Chat chat) {
         if (chat == null || !ChatObject.isBoostSupported(chat)) {
             return false;
         }
@@ -4785,6 +4801,7 @@ public class StoriesController {
     }
 
     public boolean canEditStories(TLRPC.Chat chat) {
+        if (org.transgram.simple.SimpleMode.stories()) return false; // TransGram
         if (chat == null || !ChatObject.isBoostSupported(chat)) {
             return false;
         }
@@ -4793,6 +4810,7 @@ public class StoriesController {
 
     public boolean canPostStories(long dialogId) {
         if (dialogId < 0) {
+            if (org.transgram.simple.SimpleMode.stories()) return false; // TransGram (bot previews below are not stories)
             TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
             if (chat == null || !ChatObject.isBoostSupported(chat)) {
                 return false;
